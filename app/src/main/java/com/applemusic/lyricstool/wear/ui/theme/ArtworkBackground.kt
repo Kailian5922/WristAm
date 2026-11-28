@@ -44,7 +44,7 @@ fun HorologistArtworkBackground(
                 .build()
         }
     }
-    val animatedScrim by animateFloatAsState(
+    val animatedScrimState = animateFloatAsState(
         targetValue = scrimAlpha.coerceIn(0f, 0.65f),
         animationSpec = tween(durationMillis = 260),
         label = "artworkScrim"
@@ -73,8 +73,9 @@ fun HorologistArtworkBackground(
                             drawContent()
                             drawRect(color = colorScheme.primaryContainer, alpha = 0.20f)
                             drawRect(radialBrush)
-                            if (animatedScrim > 0.005f) {
-                                drawRect(color = Color.Black, alpha = animatedScrim)
+                            val scrim = animatedScrimState.value
+                            if (scrim > 0.005f) {
+                                drawRect(color = Color.Black, alpha = scrim)
                             }
                         }
                     }

@@ -20,6 +20,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 val syncRustAnythingJni = tasks.register<Sync>("syncRustAnythingJni") {
@@ -45,4 +49,5 @@ dependencies {
     implementation("androidx.media3:media3-session:1.4.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("io.coil-kt:coil:2.5.0")
+    testImplementation("junit:junit:4.13.2")
 }

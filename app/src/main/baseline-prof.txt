@@ -1,0 +1,65 @@
+# WristAm Wear OS Baseline Profile (HRF)
+# Compiled by AGP compileReleaseArtProfile into assets/dexopt/baseline.prof(m)
+# and installed on sideloaded Wear OS devices via androidx.profileinstaller.
+# Focuses strictly on cold startup, primary pager (Player / Lyrics / Browse),
+# dynamic theme/artwork rendering, and active ViewModels/repositories.
+
+# ── Cold startup & Android entry points ──
+Lcom/applemusic/lyricstool/wear/WristAmApplication;
+HSPLcom/applemusic/lyricstool/wear/WristAmApplication;->**(**)**
+Lcom/applemusic/lyricstool/wear/WearLyricsActivity;
+HSPLcom/applemusic/lyricstool/wear/WearLyricsActivity;->**(**)**
+Lcom/applemusic/lyricstool/wear/WearMusicService;
+HSPLcom/applemusic/lyricstool/wear/WearMusicService;->**(**)**
+Lcom/applemusic/lyricstool/wear/EncryptedTokenStore;
+HSPLcom/applemusic/lyricstool/wear/EncryptedTokenStore;->**(**)**
+Lcom/applemusic/lyricstool/wear/di/WearAppContainer;
+HSPLcom/applemusic/lyricstool/wear/di/WearAppContainer;->**(**)**
+
+# ── Wear navigation root & dynamic theme/background ──
+Lcom/applemusic/lyricstool/wear/ui/navigation/**;
+HSPLcom/applemusic/lyricstool/wear/ui/navigation/**;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/theme/**;
+HSPLcom/applemusic/lyricstool/wear/ui/theme/**;->**(**)**
+
+# ── Hot interactive Wear screens (Player, Lyrics, Browse, Queue) & Horologist controls ──
+Lcom/applemusic/lyricstool/wear/ui/screens/PlayerScreenKt*;
+HSPLcom/applemusic/lyricstool/wear/ui/screens/PlayerScreenKt*;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/screens/LyricsScreenKt*;
+HSPLcom/applemusic/lyricstool/wear/ui/screens/LyricsScreenKt*;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/screens/BrowseMenuScreenKt*;
+HSPLcom/applemusic/lyricstool/wear/ui/screens/BrowseMenuScreenKt*;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/screens/QueueScreenKt*;
+HSPLcom/applemusic/lyricstool/wear/ui/screens/QueueScreenKt*;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/components/HorologistControlsKt*;
+HSPLcom/applemusic/lyricstool/wear/ui/components/HorologistControlsKt*;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/components/HorologistIcons*;
+HSPLcom/applemusic/lyricstool/wear/ui/components/HorologistIcons*;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/components/HorologistShapes*;
+HSPLcom/applemusic/lyricstool/wear/ui/components/HorologistShapes*;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/components/MorphedScallopShape;
+HSPLcom/applemusic/lyricstool/wear/ui/components/MorphedScallopShape;->**(**)**
+Lcom/applemusic/lyricstool/wear/ui/components/StatusOverlayKt*;
+HSPLcom/applemusic/lyricstool/wear/ui/components/StatusOverlayKt*;->**(**)**
+
+# ── Startup & playback ViewModels / Repositories ──
+Lcom/applemusic/lyricstool/wear/viewmodel/WearViewModelFactory;
+HSPLcom/applemusic/lyricstool/wear/viewmodel/WearViewModelFactory;->**(**)**
+Lcom/applemusic/lyricstool/wear/viewmodel/AppViewModel*;
+HSPLcom/applemusic/lyricstool/wear/viewmodel/AppViewModel*;->**(**)**
+Lcom/applemusic/lyricstool/wear/viewmodel/PlayerViewModel*;
+HSPLcom/applemusic/lyricstool/wear/viewmodel/PlayerViewModel*;->**(**)**
+Lcom/applemusic/lyricstool/wear/viewmodel/LyricsViewModel*;
+HSPLcom/applemusic/lyricstool/wear/viewmodel/LyricsViewModel*;->**(**)**
+Lcom/applemusic/lyricstool/wear/viewmodel/BrowseViewModel*;
+HSPLcom/applemusic/lyricstool/wear/viewmodel/BrowseViewModel*;->**(**)**
+Lcom/applemusic/lyricstool/wear/data/AuthRepository*;
+HSPLcom/applemusic/lyricstool/wear/data/AuthRepository*;->**(**)**
+Lcom/applemusic/lyricstool/wear/data/PlaybackRepository*;
+HSPLcom/applemusic/lyricstool/wear/data/PlaybackRepository*;->**(**)**
+Lcom/applemusic/lyricstool/wear/data/LyricsRepository*;
+HSPLcom/applemusic/lyricstool/wear/data/LyricsRepository*;->**(**)**
+Lcom/applemusic/lyricstool/wear/data/FavoritesRepository*;
+HSPLcom/applemusic/lyricstool/wear/data/FavoritesRepository*;->**(**)**
+Lcom/applemusic/lyricstool/wear/data/SleepTimerRepository*;
+HSPLcom/applemusic/lyricstool/wear/data/SleepTimerRepository*;->**(**)**

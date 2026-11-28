@@ -1,0 +1,25 @@
+# Shared playback, cache, streaming downloader, lyrics, and Rust JNI bridge Baseline Profile (HRF)
+# Automatically merged into consuming Android application APKs by AGP mergeReleaseArtProfile.
+
+Lcom/applemusic/android/player/PlaybackEngine*;
+HSPLcom/applemusic/android/player/PlaybackEngine*;->**(**)**
+Lcom/applemusic/android/apple/MusicRepository*;
+HSPLcom/applemusic/android/apple/MusicRepository*;->**(**)**
+Lcom/applemusic/android/apple/AppleCache*;
+HSPLcom/applemusic/android/apple/AppleCache*;->**(**)**
+Lcom/applemusic/android/apple/AppleDownloader*;
+HSPLcom/applemusic/android/apple/AppleDownloader*;->**(**)**
+Lcom/applemusic/android/apple/AppleApi*;
+HSPLcom/applemusic/android/apple/AppleApi*;->**(**)**
+Lcom/applemusic/android/hls/HlsParser*;
+HSPLcom/applemusic/android/hls/HlsParser*;->**(**)**
+Lcom/applemusic/android/net/Http*;
+HSPLcom/applemusic/android/net/Http*;->**(**)**
+Lcom/applemusic/android/decrypt/NativeSongDecryptor*;
+HSPLcom/applemusic/android/decrypt/NativeSongDecryptor*;->**(**)**
+Lrustanything/SongDecryptRsNative;
+HSPLrustanything/SongDecryptRsNative;->**(**)**
+Lcom/applemusic/android/drm/**;
+HSPLcom/applemusic/android/drm/**;->**(**)**
+Lcom/applemusic/android/lyrics/**;
+HSPLcom/applemusic/android/lyrics/**;->**(**)**

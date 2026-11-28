@@ -85,5 +85,6 @@ dependencies {
     implementation("androidx.wear.compose:compose-navigation:1.5.0-alpha08")
     implementation("androidx.graphics:graphics-shapes:1.0.1")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
 }

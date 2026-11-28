@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,29 +96,33 @@ fun WearAppRoot(
     val scope = rememberCoroutineScope()
     val backStackEntryState = navController.currentBackStackEntryAsState()
 
-    val returnToPlayer: () -> Unit = {
-        navController.popBackStack(WearRoutes.MAIN, inclusive = false)
-        scope.launch { pagerState.animateScrollToPage(0) }
+    val returnToPlayer: () -> Unit = remember(navController, pagerState, scope) {
+        {
+            navController.popBackStack(WearRoutes.MAIN, inclusive = false)
+            scope.launch { pagerState.animateScrollToPage(0) }
+        }
     }
 
-    val openArtistFlow: (String, String, String) -> Unit = { rawArtist, songId, catalogId ->
-        val split = ArtistNameParser.splitArtists(rawArtist)
-        if (split.size > 1) {
-            navController.navigate(
-                WearRoutes.artistPicker(
-                    rawArtists = rawArtist,
-                    songId = songId,
-                    catalogId = catalogId
+    val openArtistFlow: (String, String, String) -> Unit = remember(navController) {
+        { rawArtist, songId, catalogId ->
+            val split = ArtistNameParser.splitArtists(rawArtist)
+            if (split.size > 1) {
+                navController.navigate(
+                    WearRoutes.artistPicker(
+                        rawArtists = rawArtist,
+                        songId = songId,
+                        catalogId = catalogId
+                    )
                 )
-            )
-        } else {
-            navController.navigate(
-                WearRoutes.artistDetail(
-                    rawArtists = split.firstOrNull() ?: rawArtist,
-                    songId = songId,
-                    catalogId = catalogId
+            } else {
+                navController.navigate(
+                    WearRoutes.artistDetail(
+                        rawArtists = split.firstOrNull() ?: rawArtist,
+                        songId = songId,
+                        catalogId = catalogId
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -133,9 +138,17 @@ fun WearAppRoot(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     composable(WearRoutes.MAIN) {
-                        val isMainRoute = (backStackEntryState.value?.destination?.route ?: WearRoutes.MAIN) == WearRoutes.MAIN
-                        val isPlayerVisible = isMainRoute && pagerState.currentPage == 0
-                        val isLyricsVisible = isMainRoute && (pagerState.currentPage == 1 || pagerState.targetPage == 1)
+                        val isMainRoute by remember {
+                            derivedStateOf {
+                                (backStackEntryState.value?.destination?.route ?: WearRoutes.MAIN) == WearRoutes.MAIN
+                            }
+                        }
+                        val isPlayerVisible by remember {
+                            derivedStateOf { isMainRoute && pagerState.currentPage == 0 }
+                        }
+                        val isLyricsVisible by remember {
+                            derivedStateOf { isMainRoute && (pagerState.currentPage == 1 || pagerState.targetPage == 1) }
+                        }
 
                         WearDestinationContainer(artworkUrlFlow = appViewModel.currentArtworkUrl) {
                             HorizontalPagerScaffold(

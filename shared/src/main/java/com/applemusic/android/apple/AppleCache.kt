@@ -572,7 +572,7 @@ class AppleCache(private val context: Context, private val api: AppleApi) {
                 .mapTo(HashSet()) { it.fileName }
             val inflightFiles = inflight.keys.flatMapTo(HashSet()) { id ->
                 val name = fileNameFor(id)
-                listOf(name, "$name.part")
+                listOf(name, "$name.part", "$name.enc.part", "$name.enc.full.part")
             }
 
             tempDir.listFiles()?.forEach { file ->
@@ -604,11 +604,15 @@ class AppleCache(private val context: Context, private val api: AppleApi) {
             val name = fileNameFor(id)
             protectedFileNames.add(name)
             protectedFileNames.add("$name.part")
+            protectedFileNames.add("$name.enc.part")
+            protectedFileNames.add("$name.enc.full.part")
         }
         for (id in inflight.keys) {
             val name = fileNameFor(id)
             protectedFileNames.add(name)
             protectedFileNames.add("$name.part")
+            protectedFileNames.add("$name.enc.part")
+            protectedFileNames.add("$name.enc.full.part")
         }
 
         var removed = 0

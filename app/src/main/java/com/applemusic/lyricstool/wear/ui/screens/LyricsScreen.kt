@@ -1,5 +1,11 @@
 package com.applemusic.lyricstool.wear.ui.screens
 
+import android.graphics.LinearGradient as AndroidLinearGradient
+import android.graphics.Matrix as AndroidMatrix
+import android.graphics.Paint as AndroidPaint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Shader as AndroidShader
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -55,6 +61,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -65,7 +72,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextLayoutResult
@@ -101,6 +110,7 @@ import java.text.BreakIterator
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 平滑播放时钟（零单向漂移 + 支持暂停期立即响应 seek）：
@@ -370,10 +380,143 @@ private fun AppleMusicInterludeDots(
     }
 }
 
+private class SweepCluster(
+    val startMs: Long,
+    val endMs: Long,
+    val charLeft: Float,
+    val charRight: Float,
+    val charWidth: Float,
+    val featherPx: Float,
+    val isRtl: Boolean
+)
+
+private class SweepVisualLine(
+    val stripTop: Float,
+    val stripBottom: Float,
+    val isLastLine: Boolean,
+    val lineStartMs: Long,
+    val lineEndMs: Long,
+    val clusters: List<SweepCluster>
+)
+
+private fun buildSweepVisualLines(
+    layout: TextLayoutResult,
+    graphemeTimings: List<GraphemeTiming>,
+    textLen: Int
+): List<SweepVisualLine> {
+    if (graphemeTimings.isEmpty() || textLen <= 0 || layout.lineCount <= 0) return emptyList()
+    val totalLines = layout.lineCount
+    val visualLines = ArrayList<SweepVisualLine>(totalLines)
+    var gCursor = 0
+
+    for (lineIdx in 0 until totalLines) {
+        val stripTop = if (lineIdx == 0) {
+            -18f
+        } else {
+            (layout.getLineBottom(lineIdx - 1) + layout.getLineTop(lineIdx)) * 0.5f
+        }
+        val isLast = lineIdx == totalLines - 1
+        val stripBottom = if (isLast) {
+            layout.size.height.toFloat() + 18f
+        } else {
+            (layout.getLineBottom(lineIdx) + layout.getLineTop(lineIdx + 1)) * 0.5f
+        }
+
+        val rawStartChar = layout.getLineStart(lineIdx)
+            .coerceIn(0, (textLen - 1).coerceAtLeast(0))
+        val rawEndExclusive = layout.getLineEnd(lineIdx, visibleEnd = true)
+            .coerceIn(rawStartChar + 1, textLen)
+
+        while (gCursor < graphemeTimings.size && graphemeTimings[gCursor].endIndex <= rawStartChar) {
+            gCursor++
+        }
+        val lineClusters = ArrayList<SweepCluster>()
+        var idx = gCursor
+        while (idx < graphemeTimings.size && graphemeTimings[idx].startIndex < rawEndExclusive) {
+            val g = graphemeTimings[idx]
+            if (g.endIndex > rawStartChar) {
+                val anchorChar = g.startIndex.coerceIn(0, textLen - 1)
+                val box = layout.getBoundingBox(anchorChar)
+                val charLeft = min(box.left, box.right)
+                val charRight = max(box.left, box.right)
+                val charWidth = (charRight - charLeft).coerceAtLeast(2f)
+                val featherPx = (charWidth * 0.24f).coerceIn(2f, 8f)
+                val isRtl = layout.getBidiRunDirection(anchorChar) == ResolvedTextDirection.Rtl
+                lineClusters.add(
+                    SweepCluster(
+                        startMs = g.startMs,
+                        endMs = g.endMs,
+                        charLeft = charLeft,
+                        charRight = charRight,
+                        charWidth = charWidth,
+                        featherPx = featherPx,
+                        isRtl = isRtl
+                    )
+                )
+            }
+            idx++
+        }
+        if (lineClusters.isNotEmpty()) {
+            visualLines.add(
+                SweepVisualLine(
+                    stripTop = stripTop,
+                    stripBottom = stripBottom,
+                    isLastLine = isLast,
+                    lineStartMs = lineClusters.first().startMs,
+                    lineEndMs = lineClusters.last().endMs,
+                    clusters = lineClusters
+                )
+            )
+        }
+    }
+    return visualLines
+}
+
+private fun findActiveSweepCluster(clusters: List<SweepCluster>, positionMs: Long): SweepCluster {
+    var low = 0
+    var high = clusters.lastIndex
+    var result = clusters.lastIndex
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (positionMs < clusters[mid].endMs) {
+            result = mid
+            high = mid - 1
+        } else {
+            low = mid + 1
+        }
+    }
+    return clusters[result]
+}
+
+/** 缓存按 0.5px 量化的 BlurEffect，避免动画帧或无关图层属性刷新时重复重建原生 RenderEffect。 */
+private class CachedBlurEffectHolder {
+    private var lastQuantizedPx: Float = 0f
+    private var lastEffect: BlurEffect? = null
+
+    fun resolve(blurPx: Float): BlurEffect? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurPx <= 0.5f) {
+            lastQuantizedPx = 0f
+            lastEffect = null
+            return null
+        }
+        val quantized = (blurPx * 2f).roundToInt() * 0.5f
+        val existing = lastEffect
+        if (existing != null && quantized == lastQuantizedPx) return existing
+        return BlurEffect(
+            radiusX = quantized,
+            radiusY = quantized,
+            edgeTreatment = TileMode.Decal
+        ).also {
+            lastQuantizedPx = quantized
+            lastEffect = it
+        }
+    }
+}
+
 /**
- * Apple Music 逐字平滑扫光文字组件（绘制期驱动，零重组）：
- * - 采用字素簇切分与单调时间戳，兼容 Emoji 与多语言（含 RTL 双向文本）；
- * - 精准按字符边界羽化剪裁，消除未起唱提早亮边与下行部裁切；
+ * Apple Music 逐字平滑扫光文字组件（绘制期驱动，零重组、逐帧零堆分配）：
+ * - 按视觉行预计算字素边界与 RTL 方向，30fps 绘制期零列表分配与零 StaticLayout 边界查询；
+ * - 复用单个 LinearGradient 着色器与矩阵只绘制 2~8px 羽化带，其余区域纯色 DstIn 裁剪，显著降低手表 GPU/GC 负载；
  * - 遵循用户偏好：高亮使用主题强调色（accentColor）。
  */
 @Composable
@@ -391,6 +534,32 @@ private fun AppleMusicKaraokeSweepText(
     var textLayoutResult by remember(line.text, baseFontSize) {
         mutableStateOf<TextLayoutResult?>(null)
     }
+    val visualLines = remember(textLayoutResult, graphemeTimings, line.text) {
+        val layout = textLayoutResult ?: return@remember emptyList()
+        buildSweepVisualLines(layout, graphemeTimings, line.text.length)
+    }
+
+    val shaderMatrix = remember { AndroidMatrix() }
+    val ltrFeatherShader = remember {
+        AndroidLinearGradient(
+            0f, 0f, 1f, 0f,
+            0xFF000000.toInt(), 0x00000000,
+            AndroidShader.TileMode.CLAMP
+        )
+    }
+    val rtlFeatherShader = remember {
+        AndroidLinearGradient(
+            0f, 0f, 1f, 0f,
+            0x00000000, 0xFF000000.toInt(),
+            AndroidShader.TileMode.CLAMP
+        )
+    }
+    val featherPaint = remember {
+        AndroidPaint().apply {
+            isAntiAlias = false
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+    }
 
     val sharedTextStyle = remember(fontFamily, baseFontSize, lineHeight) {
         TextStyle(
@@ -402,6 +571,12 @@ private fun AppleMusicKaraokeSweepText(
             textAlign = TextAlign.Center
         )
     }
+    val baseTextStyle = remember(sharedTextStyle) {
+        sharedTextStyle.copy(color = Color.White.copy(alpha = 0.42f))
+    }
+    val accentTextStyle = remember(sharedTextStyle, accentColor) {
+        sharedTextStyle.copy(color = accentColor)
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -411,7 +586,7 @@ private fun AppleMusicKaraokeSweepText(
         Text(
             text = line.text,
             textAlign = TextAlign.Center,
-            style = sharedTextStyle.copy(color = Color.White.copy(alpha = 0.42f)),
+            style = baseTextStyle,
             onTextLayout = { textLayoutResult = it },
             modifier = Modifier.fillMaxWidth()
         )
@@ -420,50 +595,30 @@ private fun AppleMusicKaraokeSweepText(
         Text(
             text = line.text,
             textAlign = TextAlign.Center,
-            style = sharedTextStyle.copy(color = accentColor),
+            style = accentTextStyle,
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
-                    val layout = textLayoutResult
-                    if (layout == null || graphemeTimings.isEmpty() || size.width <= 0f) {
+                    if (visualLines.isEmpty() || size.width <= 0f) {
                         return@drawWithContent
                     }
 
                     val currentPositionMs = positionProvider()
                     drawContent()
 
-                    val totalLines = layout.lineCount
-                    val textLen = line.text.length
-
-                    for (lineIdx in 0 until totalLines) {
-                        val stripTop = if (lineIdx == 0) {
-                            -18f
+                    for (i in visualLines.indices) {
+                        val vLine = visualLines[i]
+                        val stripTop = vLine.stripTop
+                        val stripBottom = if (vLine.isLastLine) {
+                            max(size.height + 18f, vLine.stripBottom)
                         } else {
-                            (layout.getLineBottom(lineIdx - 1) + layout.getLineTop(lineIdx)) * 0.5f
-                        }
-                        val stripBottom = if (lineIdx == totalLines - 1) {
-                            size.height + 18f
-                        } else {
-                            (layout.getLineBottom(lineIdx) + layout.getLineTop(lineIdx + 1)) * 0.5f
+                            vLine.stripBottom
                         }
                         val stripHeight = (stripBottom - stripTop).coerceAtLeast(1f)
 
-                        val rawStartChar = layout.getLineStart(lineIdx)
-                            .coerceIn(0, (textLen - 1).coerceAtLeast(0))
-                        val rawEndExclusive = layout.getLineEnd(lineIdx, visibleEnd = true)
-                            .coerceIn(rawStartChar + 1, textLen)
-
-                        val lineClusters = graphemeTimings.filter {
-                            it.startIndex < rawEndExclusive && it.endIndex > rawStartChar
-                        }
-                        if (lineClusters.isEmpty()) continue
-
-                        val lineStartMs = lineClusters.first().startMs
-                        val lineEndMs = lineClusters.last().endMs
-
                         when {
-                            currentPositionMs <= lineStartMs -> {
+                            currentPositionMs <= vLine.lineStartMs -> {
                                 drawRect(
                                     color = Color.Transparent,
                                     topLeft = Offset(0f, stripTop),
@@ -472,74 +627,71 @@ private fun AppleMusicKaraokeSweepText(
                                 )
                             }
 
-                            currentPositionMs >= lineEndMs -> {
+                            currentPositionMs >= vLine.lineEndMs -> {
                                 // 本行已唱完，完整保留强调色
                             }
 
                             else -> {
-                                var activeCluster = lineClusters.first()
-                                for (cluster in lineClusters) {
-                                    activeCluster = cluster
-                                    if (currentPositionMs < cluster.endMs) break
-                                }
-
+                                val activeCluster = findActiveSweepCluster(vLine.clusters, currentPositionMs)
                                 val span = (activeCluster.endMs - activeCluster.startMs).coerceAtLeast(1L)
                                 val charProgress = ((currentPositionMs - activeCluster.startMs).toFloat() /
                                     span.toFloat()).coerceIn(0f, 1f)
+                                val featherPx = if (charProgress <= 0.005f) 0f else activeCluster.featherPx
 
-                                val anchorChar = activeCluster.startIndex.coerceIn(0, textLen - 1)
-                                val box = layout.getBoundingBox(anchorChar)
-                                val charLeft = min(box.left, box.right)
-                                val charRight = max(box.left, box.right)
-                                val charWidth = (charRight - charLeft).coerceAtLeast(2f)
-                                val isRtl = layout.getBidiRunDirection(anchorChar) == ResolvedTextDirection.Rtl
-
-                                val featherPx = if (charProgress <= 0.005f) {
-                                    0f
+                                if (!activeCluster.isRtl) {
+                                    val sweepX = activeCluster.charLeft + (activeCluster.charWidth * charProgress)
+                                    val solidX = (sweepX - featherPx * 0.5f).coerceIn(0f, size.width)
+                                    val transX = (sweepX + featherPx * 0.5f).coerceIn(solidX, size.width)
+                                    if (transX > solidX + 0.01f) {
+                                        shaderMatrix.setScale(transX - solidX, 1f)
+                                        shaderMatrix.postTranslate(solidX, 0f)
+                                        ltrFeatherShader.setLocalMatrix(shaderMatrix)
+                                        featherPaint.shader = ltrFeatherShader
+                                        drawIntoCanvas { canvas ->
+                                            canvas.nativeCanvas.drawRect(
+                                                solidX,
+                                                stripTop,
+                                                transX,
+                                                stripBottom,
+                                                featherPaint
+                                            )
+                                        }
+                                    }
+                                    if (transX < size.width) {
+                                        drawRect(
+                                            color = Color.Transparent,
+                                            topLeft = Offset(transX, stripTop),
+                                            size = Size(size.width - transX, stripHeight),
+                                            blendMode = BlendMode.DstIn
+                                        )
+                                    }
                                 } else {
-                                    (charWidth * 0.24f).coerceIn(2f, 8f)
-                                }
-
-                                if (!isRtl) {
-                                    val sweepX = charLeft + (charWidth * charProgress)
-                                    val solidStop = ((sweepX - featherPx * 0.5f) / size.width).coerceIn(0f, 1f)
-                                    val transStop = ((sweepX + featherPx * 0.5f) / size.width).coerceIn(
-                                        (solidStop + 0.001f).coerceAtMost(1f),
-                                        1f
-                                    )
-                                    drawRect(
-                                        brush = Brush.horizontalGradient(
-                                            0.0f to Color.Black,
-                                            solidStop to Color.Black,
-                                            transStop to Color.Transparent,
-                                            1.0f to Color.Transparent,
-                                            startX = 0f,
-                                            endX = size.width
-                                        ),
-                                        topLeft = Offset(0f, stripTop),
-                                        size = Size(size.width, stripHeight),
-                                        blendMode = BlendMode.DstIn
-                                    )
-                                } else {
-                                    val sweepX = charRight - (charWidth * charProgress)
-                                    val transStop = ((sweepX - featherPx * 0.5f) / size.width).coerceIn(0f, 1f)
-                                    val solidStop = ((sweepX + featherPx * 0.5f) / size.width).coerceIn(
-                                        (transStop + 0.001f).coerceAtMost(1f),
-                                        1f
-                                    )
-                                    drawRect(
-                                        brush = Brush.horizontalGradient(
-                                            0.0f to Color.Transparent,
-                                            transStop to Color.Transparent,
-                                            solidStop to Color.Black,
-                                            1.0f to Color.Black,
-                                            startX = 0f,
-                                            endX = size.width
-                                        ),
-                                        topLeft = Offset(0f, stripTop),
-                                        size = Size(size.width, stripHeight),
-                                        blendMode = BlendMode.DstIn
-                                    )
+                                    val sweepX = activeCluster.charRight - (activeCluster.charWidth * charProgress)
+                                    val transX = (sweepX - featherPx * 0.5f).coerceIn(0f, size.width)
+                                    val solidX = (sweepX + featherPx * 0.5f).coerceIn(transX, size.width)
+                                    if (transX > 0f) {
+                                        drawRect(
+                                            color = Color.Transparent,
+                                            topLeft = Offset(0f, stripTop),
+                                            size = Size(transX, stripHeight),
+                                            blendMode = BlendMode.DstIn
+                                        )
+                                    }
+                                    if (solidX > transX + 0.01f) {
+                                        shaderMatrix.setScale(solidX - transX, 1f)
+                                        shaderMatrix.postTranslate(transX, 0f)
+                                        rtlFeatherShader.setLocalMatrix(shaderMatrix)
+                                        featherPaint.shader = rtlFeatherShader
+                                        drawIntoCanvas { canvas ->
+                                            canvas.nativeCanvas.drawRect(
+                                                transX,
+                                                stripTop,
+                                                solidX,
+                                                stripBottom,
+                                                featherPaint
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -637,6 +789,7 @@ private fun AppleMusicLyricLineItem(
     )
 
     val interactionSource = remember { MutableInteractionSource() }
+    val blurHolder = remember { CachedBlurEffectHolder() }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -652,16 +805,7 @@ private fun AppleMusicLyricLineItem(
                 scaleY = scaleState.value
                 alpha = alphaState.value
                 transformOrigin = TransformOrigin.Center
-                val blurPx = blurDpState.value * density
-                renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
-                    BlurEffect(
-                        radiusX = blurPx,
-                        radiusY = blurPx,
-                        edgeTreatment = TileMode.Decal
-                    )
-                } else {
-                    null
-                }
+                renderEffect = blurHolder.resolve(blurDpState.value * density)
             }
             .clip(RoundedCornerShape(8.dp))
             .clickable(
@@ -694,45 +838,54 @@ private fun AppleMusicLyricLineItem(
                     accentColor = accentColor
                 )
             } else {
-                Text(
-                    text = line.text,
-                    textAlign = TextAlign.Center,
-                    style = TextStyle(
+                val inactiveColor = when {
+                    !isSynced -> Color.White
+                    isUserBrowsingLyrics -> Color.White
+                    isPast -> accentColor
+                    else -> Color.White
+                }
+                val inactiveWeight = if (isSynced && isPast) FontWeight.Bold else FontWeight.Medium
+                val inactiveStyle = remember(fontFamily, baseFontSize, lineHeight, inactiveWeight, inactiveColor) {
+                    TextStyle(
                         fontFamily = fontFamily,
-                        fontWeight = if (isSynced && isPast) FontWeight.Bold else FontWeight.Medium,
+                        fontWeight = inactiveWeight,
                         fontSize = baseFontSize,
                         lineHeight = lineHeight,
                         letterSpacing = (-0.2).sp,
-                        color = when {
-                            !isSynced -> Color.White
-                            isUserBrowsingLyrics -> Color.White
-                            isPast -> accentColor
-                            else -> Color.White
-                        },
+                        color = inactiveColor,
                         textAlign = TextAlign.Center
-                    ),
+                    )
+                }
+                Text(
+                    text = line.text,
+                    textAlign = TextAlign.Center,
+                    style = inactiveStyle,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
             val translation = line.translation
             if (showTranslation && !translation.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = translation,
-                    textAlign = TextAlign.Center,
-                    style = TextStyle(
+                val isActiveSynced = isSynced && isActive
+                val translationStyle = remember(fontFamily, fontScaleFactor, isActiveSynced, accentColor) {
+                    TextStyle(
                         fontFamily = fontFamily,
-                        fontWeight = if (isSynced && isActive) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isActiveSynced) FontWeight.SemiBold else FontWeight.Normal,
                         fontSize = (12.0f * fontScaleFactor).sp,
                         lineHeight = (16.0f * fontScaleFactor).sp,
                         textAlign = TextAlign.Center,
-                        color = if (isSynced && isActive) {
+                        color = if (isActiveSynced) {
                             accentColor.copy(alpha = 0.92f)
                         } else {
                             Color.White.copy(alpha = 0.85f)
                         }
-                    ),
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = translation,
+                    textAlign = TextAlign.Center,
+                    style = translationStyle,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -795,6 +948,12 @@ private fun WearLyricsPage(
             }
         }
 
+        val onActiveItemMeasuredStable = remember(pageState) {
+            { heightPx: Int ->
+                if (heightPx > 0) pageState.activeItemHeightPx = heightPx
+            }
+        }
+
         LazyColumn(
             state = pageState.listState,
             flingBehavior = ScrollableDefaults.flingBehavior(),
@@ -810,23 +969,26 @@ private fun WearLyricsPage(
                 .fillMaxSize()
                 .widthIn(max = 520.dp)
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.16f to Color.Black,
-                            0.84f to Color.Black,
-                            1.0f to Color.Transparent
-                        ),
-                        blendMode = BlendMode.DstIn
+                .drawWithCache {
+                    val edgeFadeBrush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.16f to Color.Black,
+                        0.84f to Color.Black,
+                        1.0f to Color.Transparent
                     )
+                    onDrawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = edgeFadeBrush,
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
                 }
         ) {
             if (hasHeader) {
                 val headerSong = song!!
                 item(key = "lyrics_song_header_${headerSong.id}") {
-                    val headerDistance = if (isSynced && activeLineIndex >= 0) activeLineIndex + 1 else 0
+                    val headerDistance = if (isSynced && activeLineIndex >= 0) (activeLineIndex + 1).coerceAtMost(5) else 0
                     val headerTargetBlurDp = computeLyricBlurRadiusDp(
                         isSynced = isSynced,
                         isUserBrowsingLyrics = isUserBrowsingLyrics,
@@ -840,21 +1002,13 @@ private fun WearLyricsPage(
                         ),
                         label = "headerBlur"
                     )
+                    val headerBlurHolder = remember { CachedBlurEffectHolder() }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                val blurPx = headerBlurDpState.value * density
-                                renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
-                                    BlurEffect(
-                                        radiusX = blurPx,
-                                        radiusY = blurPx,
-                                        edgeTreatment = TileMode.Decal
-                                    )
-                                } else {
-                                    null
-                                }
+                                renderEffect = headerBlurHolder.resolve(headerBlurDpState.value * density)
                             }
                             .padding(bottom = 10.dp)
                     ) {
@@ -893,7 +1047,15 @@ private fun WearLyricsPage(
             ) { index, line ->
                 val isCurrentActive = isSynced && index == activeLineIndex
                 val isPastLine = isSynced && index < activeLineIndex
-                val distanceFromActive = if (isSynced && activeLineIndex >= 0) abs(index - activeLineIndex) else 0
+                // 超过 5 行后景深模糊与透明度已封顶，截断距离使远处行在切行时跳过重组
+                val distanceFromActive = if (isSynced && activeLineIndex >= 0) {
+                    abs(index - activeLineIndex).coerceAtMost(5)
+                } else {
+                    0
+                }
+                val itemOnClick = remember(line, onLyricLineClick) {
+                    { onLyricLineClick(line) }
+                }
 
                 AppleMusicLyricLineItem(
                     line = line,
@@ -908,10 +1070,8 @@ private fun WearLyricsPage(
                     showTranslation = showTranslation,
                     isUserBrowsingLyrics = isUserBrowsingLyrics,
                     accentColor = accentColor,
-                    onActiveItemMeasured = { heightPx ->
-                        if (heightPx > 0) pageState.activeItemHeightPx = heightPx
-                    },
-                    onClick = { onLyricLineClick(line) }
+                    onActiveItemMeasured = onActiveItemMeasuredStable,
+                    onClick = itemOnClick
                 )
             }
         }
@@ -1080,26 +1240,35 @@ fun LyricsScreen(
                 }
                 else -> {
                     val accentColor = MaterialTheme.colorScheme.primary
+                    val positionProvider = remember(smoothPositionState) {
+                        { smoothPositionState.value }
+                    }
+                    val onLyricLineClickStable = remember(isSynced, viewModel) {
+                        { line: LyricLine ->
+                            if (isSynced && line.startMs >= 0L) {
+                                viewModel.seekTo(line.startMs)
+                                resumeTracking()
+                            }
+                        }
+                    }
+                    val onDragStateChangedStable = remember(pageState, coroutineScope) {
+                        { dragging: Boolean -> handleDragChanged(dragging) }
+                    }
                     WearLyricsPage(
                         song = state.song,
                         lyrics = lines,
                         isSynced = isSynced,
                         isPlaying = state.isPlaying,
                         isVisible = isVisible,
-                        positionProvider = { smoothPositionState.value },
+                        positionProvider = positionProvider,
                         activeLineIndex = activeLineIndex,
                         isUserBrowsingLyrics = isUserBrowsingLyrics,
                         showTranslation = true,
                         fontScaleFactor = 1.15f,
                         fontFamily = PlusJakartaSansFontFamily,
                         accentColor = accentColor,
-                        onLyricLineClick = { line ->
-                            if (isSynced && line.startMs >= 0L) {
-                                viewModel.seekTo(line.startMs)
-                                resumeTracking()
-                            }
-                        },
-                        onDragStateChanged = ::handleDragChanged,
+                        onLyricLineClick = onLyricLineClickStable,
+                        onDragStateChanged = onDragStateChangedStable,
                         pageState = pageState,
                         modifier = Modifier.fillMaxSize()
                     )

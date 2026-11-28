@@ -1,6 +1,5 @@
 package com.applemusic.android.apple
 
-import com.applemusic.android.cenc.CencDecryptor
 import com.applemusic.android.decrypt.NativeSongDecryptor
 import com.applemusic.android.drm.KeyFetcher
 import com.applemusic.android.drm.MediaDrmKeyFetcher
@@ -14,23 +13,31 @@ import com.applemusic.android.util.Logx
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.util.Collections
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Apple Music 下载器（单曲六步流水线）。
+ * Apple Music 下载器（并行流式流水线）。
  *
- *   ① getWebPlayback  取资产清单（flavor 挑一条）
- *   ② 下子清单（m3u8）→ HlsParser 解析：keyUri / init 段 / 分片列表
- *   ③ fetchKey        Widevine license 交换（必须用 catalog id）
- *   ④ downloadMedia   按 Range 并发拉取整段音频字节（严格校验 HTTP 206 与分片字节长度）
- *   ⑤ CencDecryptor   逐 sample AES-CTR 解密
- *   ⑥ Mp4Cleaner/Remuxer 去 DRM 标记 + 重封装为标准 MP4 + 原子落盘
+ *   ① getWebPlayback          取资产清单（flavor 挑一条）
+ *   ② downloadText(m3u8)      并行预取/复用缓存的 licenseServer（冷缓存零串行 RTT，热缓存 0 请求）
+ *   ③ fetchKey ∥ downloadMedia Widevine license 交换与 HLS Range 分片直写 FileChannel 双路并发，
+ *                             彻底消除 10~20 MB JVM 整曲 ByteArray 堆分配与临时文件二次落盘
+ *   ④ NativeSongDecryptor     Rust JNI 原地并行 CENC AES-128-CTR 解密 + 去 DRM + 重封装 + 原子落盘
  */
 object AppleDownloader {
 
     private const val TAG = "AppleDownloader"
+    private const val LICENSE_SERVER_CACHE_TTL_MS = 30L * 60_000L
 
     enum class Stage { RESOLVING, LICENSING, DOWNLOADING, DECRYPTING, WRITING, DONE, FAILED }
 
@@ -41,6 +48,22 @@ object AppleDownloader {
         var bytes = 0
         var keyHex = ""
     }
+
+    private data class CachedLicenseServer(
+        val storefront: String,
+        val url: String,
+        val fetchedAtMs: Long
+    )
+
+    private val auxThreadSeq = AtomicInteger(0)
+
+    /** 轻量后台并行池：用于并发拉取 getPlayAssets 与 Widevine license 交换。 */
+    private val pipelineExecutor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "am-pipe-${auxThreadSeq.incrementAndGet()}").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var cachedLicenseServer: CachedLicenseServer? = null
 
     /** 并发分片下载的并发度（1 = 整段单请求）。 */
     @Volatile
@@ -53,6 +76,29 @@ object AppleDownloader {
     /** 最近一次实际使用的密钥获取方式（界面显示用）。 */
     @Volatile
     var lastKeySource = ""
+
+    /** 清空 licenseServer 会话缓存（账号切换或测试重置时调用）。 */
+    fun clearLicenseServerCache() {
+        cachedLicenseServer = null
+    }
+
+    private fun getCachedLicenseServer(storefront: String): String? {
+        val entry = cachedLicenseServer ?: return null
+        if (entry.storefront != storefront) return null
+        val age = System.currentTimeMillis() - entry.fetchedAtMs
+        if (age < 0L || age > LICENSE_SERVER_CACHE_TTL_MS) return null
+        return entry.url
+    }
+
+    private fun rememberLicenseServer(storefront: String, url: String) {
+        if (url.isNotEmpty()) {
+            cachedLicenseServer = CachedLicenseServer(
+                storefront = storefront,
+                url = url,
+                fetchedAtMs = System.currentTimeMillis()
+            )
+        }
+    }
 
     /**
      * 下载并解密一首歌。
@@ -71,7 +117,7 @@ object AppleDownloader {
             if (s == Stage.FAILED || s == Stage.DONE) {
                 onProgress?.invoke(s, clamped, n)
             } else {
-                // 保证同一首歌进度单调递增，避免 4 线程并发导致进度条倒退闪烁
+                // 保证同一首歌进度单调递增，避免多线程并发导致进度条倒退闪烁
                 var prev = lastPct.get()
                 while (clamped > prev && !lastPct.compareAndSet(prev, clamped)) {
                     prev = lastPct.get()
@@ -81,6 +127,11 @@ object AppleDownloader {
                 }
             }
         }
+        val encTmpPath = "$outPath.enc.part"
+        val encFullTmpPath = "$outPath.enc.full.part"
+        var licenseServerFuture: Future<String>? = null
+        var keyFuture: Future<ByteArray>? = null
+
         try {
             checkNotInterrupted()
             // ① 拿播放资产
@@ -91,11 +142,20 @@ object AppleDownloader {
                 throw RuntimeException("该歌曲没有可用的音频资源（可能需要订阅）")
             }
             val catalogId = if (wb.songId.isNotEmpty()) wb.songId else songId
+            val storefront = api.effectiveStorefront()
             Logx.i(TAG, "asset flavor=${target.flavor} libraryId=$songId catalogId=$catalogId")
 
             checkNotInterrupted()
-            // ② 子清单
+            // ② 拉取子清单（m3u8）；若 licenseServer 未命中缓存，则并行预取 getPlayAssets 隐藏串行 RTT
             report(Stage.RESOLVING, 6, "解析音频清单")
+            val cachedServer = getCachedLicenseServer(storefront)
+            val usedCachedServer = cachedServer != null
+            if (!usedCachedServer) {
+                licenseServerFuture = pipelineExecutor.submit(Callable {
+                    runCatching { api.getPlayAssets(catalogId).keyServerUrl }.getOrDefault("")
+                })
+            }
+
             val subText = api.downloadText(target.url)
             val media = HlsParser.parseMedia(subText, target.url)
             if (media.keyUri.isEmpty()) throw RuntimeException("清单里没有密钥信息")
@@ -106,30 +166,91 @@ object AppleDownloader {
             )
 
             checkNotInterrupted()
-            // ③ 取密钥
-            report(Stage.LICENSING, 12, "获取解密密钥")
-            val licenseServer = runCatching { api.getPlayAssets(catalogId).keyServerUrl }.getOrDefault("")
-            val key = fetchKey(api, catalogId, media.keyUri, licenseServer)
-            res.keyHex = ByteOps.toHex(key)
-            Logx.i(TAG, "content key = ${res.keyHex}")
+            // ③ ∥ ④ Widevine 取密钥与分片音频流式写盘双路并行（任一失败立即联动中止另一路）
+            report(Stage.DOWNLOADING, 14, "下载音频数据")
+            val abortDownload = AtomicBoolean(false)
+            val keyFailure = AtomicReference<Throwable?>(null)
+            val lsFutureRef = licenseServerFuture
 
-            checkNotInterrupted()
-            // ④ 下载整段音频
-            report(Stage.DOWNLOADING, 18, "下载音频数据")
+            keyFuture = pipelineExecutor.submit(Callable {
+                try {
+                    val resolvedServer = if (usedCachedServer) {
+                        cachedServer!!
+                    } else {
+                        val fetched = try {
+                            lsFutureRef?.get().orEmpty()
+                        } catch (ee: ExecutionException) {
+                            Logx.w(TAG, "getPlayAssets 并行获取异常，回退默认地址: ${ee.cause?.message}")
+                            ""
+                        }
+                        if (fetched.isNotEmpty()) rememberLicenseServer(storefront, fetched)
+                        fetched
+                    }
+                    try {
+                        fetchKey(api, catalogId, media.keyUri, resolvedServer)
+                    } catch (firstErr: Throwable) {
+                        if (firstErr is InterruptedException) throw firstErr
+                        if (!usedCachedServer) throw firstErr
+                        // 若缓存的 licenseServer 失效，清缓存后实时刷新一次再重试
+                        Logx.w(TAG, "缓存的 licenseServer 取钥失败，刷新 getPlayAssets 后重试: ${firstErr.message}")
+                        clearLicenseServerCache()
+                        val freshServer = runCatching { api.getPlayAssets(catalogId).keyServerUrl }.getOrDefault("")
+                        if (freshServer.isNotEmpty()) rememberLicenseServer(storefront, freshServer)
+                        if (freshServer.isNotEmpty() && freshServer != resolvedServer) {
+                            fetchKey(api, catalogId, media.keyUri, freshServer)
+                        } else {
+                            throw firstErr
+                        }
+                    }
+                } catch (t: Throwable) {
+                    keyFailure.compareAndSet(null, t)
+                    abortDownload.set(true)
+                    throw t
+                }
+            })
+
             val mediaUrl = HlsParser.absolute(media.baseUrl, media.mediaUri)
             val totalLen = totalLength(media)
-            val data = downloadMedia(api, mediaUrl, media, totalLen) { p ->
-                report(Stage.DOWNLOADING, 18 + (p * 60f).toInt(), "下载音频数据")
-            }
-
-            checkNotInterrupted()
-            // ⑤~⑥ 解密 + 清 DRM 残留 + 重封装成普通 MP4 + ftyp 归一化 + 原子落盘
-            // 优先走 rust-anything 生成的 Rust JNI 原生链路（libsong_decrypt_rs.so），异常/不兼容时自动回落 Kotlin
-            report(Stage.DECRYPTING, 82, "解密音频数据")
-            val probeBefore = probeFirstSample(data)
-            val encTmpPath = "$outPath.enc.part"
             val decRes = try {
-                writeTempBytes(encTmpPath, data)
+                try {
+                    downloadMediaToFile(
+                        url = mediaUrl,
+                        headers = api.mediaHeaders(),
+                        media = media,
+                        totalLen = totalLen,
+                        destFile = File(encTmpPath),
+                        fullFallbackFile = File(encFullTmpPath),
+                        abortFlag = abortDownload
+                    ) { p ->
+                        report(Stage.DOWNLOADING, 14 + (p * 66f).toInt(), "下载音频数据")
+                    }
+                } catch (dlErr: Throwable) {
+                    keyFuture.cancel(true)
+                    val kErr = keyFailure.get()
+                    if (kErr != null && dlErr is Http.RequestAbortedException) {
+                        throw kErr
+                    }
+                    if (kErr != null && dlErr !is InterruptedException) {
+                        throw kErr
+                    }
+                    throw dlErr
+                }
+
+                checkNotInterrupted()
+                if (!keyFuture.isDone) {
+                    report(Stage.LICENSING, 80, "获取解密密钥")
+                }
+                val key = try {
+                    keyFuture.get()
+                } catch (ee: ExecutionException) {
+                    throw (ee.cause ?: ee)
+                }
+                res.keyHex = ByteOps.toHex(key)
+                Logx.i(TAG, "content key = ${res.keyHex}")
+
+                checkNotInterrupted()
+                // ⑤~⑥ Rust JNI 原地并行解密 + 清 DRM 残留 + 重封装成普通 MP4 + ftyp 归一化 + 原子落盘
+                report(Stage.DECRYPTING, 84, "解密音频数据")
                 report(Stage.WRITING, 88, "解密并封装音频")
                 NativeSongDecryptor.decryptSongFile(
                     keyHex = res.keyHex,
@@ -143,13 +264,16 @@ object AppleDownloader {
                     File(encTmpPath).delete()
                 } catch (_: Throwable) {
                 }
+                try {
+                    File(encFullTmpPath).delete()
+                } catch (_: Throwable) {
+                }
             }
             Logx.i(
                 TAG,
                 "解密封装完成(${decRes.engine}): fragments=${decRes.fragments} samples=${decRes.samples} " +
                     "decBytes=${decRes.decryptedBytes} outBytes=${decRes.outputBytes} remux=${decRes.remuxed}"
             )
-            Logx.i(TAG, "解密前首个样本: $probeBefore")
             report(Stage.WRITING, 100, "准备就绪")
 
             res.ok = true
@@ -160,6 +284,8 @@ object AppleDownloader {
             report(Stage.DONE, 100, "完成")
             Logx.i(TAG, "已写出 $outPath (${decRes.outputBytes} bytes, remux=${decRes.remuxed}, engine=${decRes.engine})")
         } catch (e: Throwable) {
+            licenseServerFuture?.cancel(true)
+            keyFuture?.cancel(true)
             val msg = e.message ?: e.toString()
             res.ok = false
             res.message = msg
@@ -175,65 +301,20 @@ object AppleDownloader {
             } catch (_: Throwable) {
             }
             try {
-                File("$outPath.enc.part").delete()
+                File(encTmpPath).delete()
+            } catch (_: Throwable) {
+            }
+            try {
+                File(encFullTmpPath).delete()
             } catch (_: Throwable) {
             }
         }
         return res
     }
 
-    private fun writeTempBytes(path: String, data: ByteArray) {
-        val f = File(path)
-        f.parentFile?.mkdirs()
-        RandomAccessFile(f, "rw").use { raf ->
-            raf.setLength(0)
-            raf.write(data)
-        }
-    }
-
     private fun checkNotInterrupted() {
         if (Thread.currentThread().isInterrupted) {
             throw InterruptedException("下载已取消")
-        }
-    }
-
-    private fun probeFirstSample(data: ByteArray): String {
-        return try {
-            var off = 0
-            var moofStart = -1
-            while (off + 8 <= data.size) {
-                val size = com.applemusic.android.mp4.Mp4.u32(data, off).toInt()
-                if (size < 8) break
-                if (com.applemusic.android.mp4.Mp4.fourcc(data, off + 4) == "moof") {
-                    moofStart = off
-                    break
-                }
-                off += size
-            }
-            if (moofStart < 0) return "找不到 moof"
-            val info = CencDecryptor.parseFragment(data, moofStart) ?: return "parseFragment 失败"
-            val n = minOf(info.sizes.size, info.ivs.size)
-            if (n == 0) return "没有样本"
-            val sb = StringBuilder()
-            sb.append("sizes[0..2]=")
-            for (i in 0 until minOf(3, n)) sb.append(info.sizes[i]).append(",")
-            sb.append(" iv0=").append(ByteOps.toHex(info.ivs[0], 0, minOf(16, info.ivs[0].size)))
-            sb.append(" subs0=")
-            val subs = info.subsamples.getOrNull(0)
-            if (subs == null || subs.isEmpty()) {
-                sb.append("无")
-            } else {
-                for (s in subs) sb.append("(clear=${s.clear},enc=${s.encrypted})")
-            }
-            sb.append(" dataOffset=").append(info.dataOffset)
-            if (info.dataOffset + 8 <= data.size) {
-                sb.append(" head=").append(ByteOps.toHex(data, info.dataOffset, 8))
-                val b0 = data[info.dataOffset].toInt() and 0xFF
-                sb.append(" 首元素id=").append((b0 shr 5) and 7)
-            }
-            sb.toString()
-        } catch (t: Throwable) {
-            "probe 异常: ${t.message}"
         }
     }
 
@@ -321,153 +402,374 @@ object AppleDownloader {
         return expect == totalLen
     }
 
+    private fun writeAllAt(channel: FileChannel, buffer: ByteArray, offset: Int, length: Int, filePos: Long) {
+        val bb = ByteBuffer.wrap(buffer, offset, length)
+        var pos = filePos
+        while (bb.hasRemaining()) {
+            val written = channel.write(bb, pos)
+            if (written <= 0) throw IOException("FileChannel 写入失败: written=$written pos=$pos")
+            pos += written
+        }
+    }
+
     /**
-     * 下载媒体：按 HLS 分片并发 Range 拉取并严格校验字节完整性；
-     * 若 CDN 对 Range 返回完整 200 文件则直接复用，绝不产出零填充损坏音频。
+     * 流式下载整段媒体直写到 [destFile]（零 JVM 整曲 ByteArray 堆分配）：
+     * - 支持 HLS Range 并发分片无锁定位写入（`FileChannel.write(bb, pos)`）；
+     * - 严格校验 HTTP 206 与分片字节长度，绝不产出零填充损坏音频；
+     * - 若 CDN 对 Range 返回完整 HTTP 200 文件则直接复用（并发期间写入独立临时文件后原子替换）。
      */
-    private fun downloadMedia(
-        api: AppleApi,
+    internal fun downloadMediaToFile(
         url: String,
+        headers: Map<String, String>,
         media: HlsMediaInfo,
         totalLen: Int,
+        destFile: File,
+        fullFallbackFile: File = File("${destFile.absolutePath}.full"),
+        abortFlag: AtomicBoolean = AtomicBoolean(false),
         onProgress: (Float) -> Unit
-    ): ByteArray {
+    ): Long {
+        destFile.parentFile?.mkdirs()
         val segs = media.segments
         val distinctUris = segs.any { it.uri.isNotEmpty() && it.uri != media.mediaUri }
         if (parallelChunks <= 1 || segs.size <= 1 || distinctUris || !rangesCover(media.initRange, segs, totalLen)) {
-            Logx.i(TAG, "downloadMedia: 回退整段单请求")
+            Logx.i(TAG, "downloadMediaToFile: 回退整段单请求流式直写")
             onProgress(0.03f)
-            val whole = api.downloadRange(url, -1, -1) { read, total ->
-                val denom = when {
-                    total > 0L -> total.toFloat()
-                    totalLen > 0 -> totalLen.toFloat()
-                    else -> 0f
-                }
-                val frac = if (denom > 0f) {
-                    (read.toFloat() / denom).coerceIn(0.03f, 0.99f)
-                } else {
-                    (0.05 + 0.88 * (1.0 - kotlin.math.exp(-read.toDouble() / (4.0 * 1024 * 1024)))).toFloat()
-                }
-                onProgress(frac)
-            }
-            if (whole.isEmpty()) throw IOException("整段音频下载为空")
-            onProgress(1f)
-            return whole
+            return downloadWholeToFile(url, headers, totalLen, destFile, abortFlag, onProgress)
         }
 
-        val buf = ByteArray(totalLen)
         val counter = AtomicInteger(0)
-        val done = AtomicInteger(0)
+        val doneBytes = AtomicLong(0L)
         val failed = AtomicBoolean(false)
+        val fullFileClaimed = AtomicBoolean(false)
+        val fullFileReady = AtomicBoolean(false)
+        val fullFileSize = AtomicLong(0L)
 
-        // 先拉取 init segment
-        val initLen = media.initRange.length
-        if (initLen > 0) {
-            checkNotInterrupted()
-            val initResp = Http.getRange(
-                url = url,
-                headers = api.mediaHeaders(),
-                rangeStart = media.initRange.offset,
-                rangeEnd = media.initRange.offset + initLen - 1,
-                readTimeoutMs = 60000,
-                onBytesRead = { read, total ->
-                    if (total > initLen * 2L || read > initLen * 2L) {
-                        val denom = if (total > 0L) total.toFloat() else totalLen.toFloat()
-                        if (denom > 0f) {
-                            onProgress((read.toFloat() / denom).coerceIn(0.02f, 0.99f))
+        RandomAccessFile(destFile, "rw").use { raf ->
+            raf.setLength(totalLen.toLong())
+            val channel = raf.channel
+
+            // 先拉取 init segment（同时探测 CDN 是否支持 Range 206）
+            val initLen = media.initRange.length
+            if (initLen > 0) {
+                checkNotInterrupted()
+                if (abortFlag.get()) throw Http.RequestAbortedException("下载已中止")
+
+                var initGot200 = false
+                var initWritePos = media.initRange.offset.toLong()
+                val initSink = object : Http.ByteSink {
+                    override fun onStart(code: Int, contentLength: Long, headers: Map<String, List<String>>): Boolean {
+                        return when (code) {
+                            200 -> {
+                                if (contentLength > 0L && contentLength != totalLen.toLong()) {
+                                    false
+                                } else {
+                                    initGot200 = true
+                                    initWritePos = 0L
+                                    true
+                                }
+                            }
+                            206 -> {
+                                initGot200 = false
+                                initWritePos = media.initRange.offset.toLong()
+                                true
+                            }
+                            else -> false
                         }
                     }
+
+                    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                        val maxEnd = if (initGot200) totalLen.toLong() else media.initRange.offset.toLong() + initLen.toLong()
+                        if (initWritePos + length > maxEnd) {
+                            throw IOException("init 分片超出预期长度: pos=$initWritePos len=$length limit=$maxEnd")
+                        }
+                        writeAllAt(channel, buffer, offset, length, initWritePos)
+                        initWritePos += length
+                    }
+
+                    override fun onRetryReset() {
+                        initWritePos = if (initGot200) 0L else media.initRange.offset.toLong()
+                    }
                 }
-            )
-            if (initResp.code == 200 && initResp.body.size == totalLen) {
-                // CDN 直接返回整首歌，无需再并发拉取分片
-                onProgress(1f)
-                return initResp.body
-            }
-            if (initResp.code != 206 || initResp.body.size != initLen) {
-                throw IOException("init 分片不完整: http=${initResp.code}, expected=$initLen, actual=${initResp.body.size}")
-            }
-            System.arraycopy(initResp.body, 0, buf, media.initRange.offset, initLen)
-            done.addAndGet(initLen)
-            onProgress(minOf(1f, done.get().toFloat() / totalLen))
-        }
 
-        val workers = minOf(parallelChunks, segs.size)
-        val threads = ArrayList<Thread>(workers)
-        val errors = Collections.synchronizedList(ArrayList<Throwable>())
-        val fullFileResult = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
+                val initRes = Http.streamGet(
+                    url = url,
+                    headers = headers,
+                    rangeStart = media.initRange.offset,
+                    rangeEnd = media.initRange.offset + initLen - 1,
+                    readTimeoutMs = 60000,
+                    sink = initSink,
+                    abortCheck = { abortFlag.get() },
+                    onBytesRead = { read, total ->
+                        if (total > initLen * 2L || read > initLen * 2L) {
+                            val denom = if (total > 0L) total.toFloat() else totalLen.toFloat()
+                            if (denom > 0f) {
+                                onProgress((read.toFloat() / denom).coerceIn(0.02f, 0.99f))
+                            }
+                        }
+                    }
+                )
+                if (initRes.code == 200 && initRes.bytesWritten == totalLen.toLong()) {
+                    // CDN 直接返回整首歌，已流式写满 destFile，无需再并发拉取分片
+                    raf.setLength(initRes.bytesWritten)
+                    onProgress(1f)
+                    return initRes.bytesWritten
+                }
+                if (initRes.code != 206 || initRes.bytesWritten != initLen.toLong()) {
+                    throw IOException(
+                        "init 分片不完整: http=${initRes.code}, expected=$initLen, actual=${initRes.bytesWritten}"
+                    )
+                }
+                val d = doneBytes.addAndGet(initLen.toLong())
+                onProgress(minOf(1f, d.toFloat() / totalLen))
+            }
 
-        for (w in 0 until workers) {
-            val t = Thread({
-                while (!failed.get() && !Thread.currentThread().isInterrupted && fullFileResult.get() == null) {
-                    val i = counter.getAndIncrement()
-                    if (i >= segs.size) return@Thread
-                    val seg = segs[i]
-                    try {
-                        val resp = Http.getRange(
-                            url = url,
-                            headers = api.mediaHeaders(),
-                            rangeStart = seg.offset,
-                            rangeEnd = seg.offset + seg.length - 1,
-                            readTimeoutMs = 60000
-                        )
-                        if (resp.code == 200 && resp.body.size == totalLen) {
-                            fullFileResult.compareAndSet(null, resp.body)
+            val workers = minOf(parallelChunks, segs.size)
+            val threads = ArrayList<Thread>(workers)
+            val errors = Collections.synchronizedList(ArrayList<Throwable>())
+
+            for (w in 0 until workers) {
+                val t = Thread({
+                    while (!failed.get() && !abortFlag.get() && !Thread.currentThread().isInterrupted && !fullFileReady.get()) {
+                        val i = counter.getAndIncrement()
+                        if (i >= segs.size) return@Thread
+                        val seg = segs[i]
+                        var claimedFullThisChunk = false
+                        var fullRaf: RandomAccessFile? = null
+                        var chunkAdded = 0L
+                        try {
+                            var writePos = seg.offset.toLong()
+                            val chunkSink = object : Http.ByteSink {
+                                override fun onStart(
+                                    code: Int,
+                                    contentLength: Long,
+                                    headers: Map<String, List<String>>
+                                ): Boolean {
+                                    if (code == 206) {
+                                        claimedFullThisChunk = false
+                                        writePos = seg.offset.toLong()
+                                        return true
+                                    }
+                                    if (code == 200 && (contentLength <= 0L || contentLength == totalLen.toLong())) {
+                                        if (fullFileClaimed.compareAndSet(false, true)) {
+                                            fullFallbackFile.parentFile?.mkdirs()
+                                            val f = RandomAccessFile(fullFallbackFile, "rw")
+                                            f.setLength(0L)
+                                            fullRaf = f
+                                            claimedFullThisChunk = true
+                                            writePos = 0L
+                                            return true
+                                        }
+                                        return false
+                                    }
+                                    return false
+                                }
+
+                                override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                                    val maxEnd = if (claimedFullThisChunk) totalLen.toLong() else seg.offset.toLong() + seg.length.toLong()
+                                    if (writePos + length > maxEnd) {
+                                        throw IOException("分片 #$i 超出预期长度: pos=$writePos len=$length limit=$maxEnd")
+                                    }
+                                    val targetChannel = if (claimedFullThisChunk) fullRaf!!.channel else channel
+                                    writeAllAt(targetChannel, buffer, offset, length, writePos)
+                                    writePos += length
+                                    if (!claimedFullThisChunk) {
+                                        chunkAdded += length
+                                        val d = doneBytes.addAndGet(length.toLong())
+                                        onProgress(minOf(0.99f, d.toFloat() / totalLen))
+                                    } else {
+                                        onProgress(minOf(0.99f, writePos.toFloat() / totalLen))
+                                    }
+                                }
+
+                                override fun onRetryReset() {
+                                    if (claimedFullThisChunk) {
+                                        writePos = 0L
+                                        try {
+                                            fullRaf?.setLength(0L)
+                                        } catch (_: Throwable) {
+                                        }
+                                    } else {
+                                        if (chunkAdded > 0L) {
+                                            doneBytes.addAndGet(-chunkAdded)
+                                            chunkAdded = 0L
+                                        }
+                                        writePos = seg.offset.toLong()
+                                    }
+                                }
+                            }
+
+                            val resp = Http.streamGet(
+                                url = url,
+                                headers = headers,
+                                rangeStart = seg.offset,
+                                rangeEnd = seg.offset + seg.length - 1,
+                                readTimeoutMs = 60000,
+                                sink = chunkSink,
+                                abortCheck = {
+                                    failed.get() || abortFlag.get() || (!claimedFullThisChunk && fullFileReady.get())
+                                }
+                            )
+
+                            if (claimedFullThisChunk) {
+                                fullRaf?.setLength(resp.bytesWritten)
+                                fullRaf?.close()
+                                fullRaf = null
+                                if (resp.code == 200 && resp.bytesWritten == totalLen.toLong()) {
+                                    fullFileSize.set(resp.bytesWritten)
+                                    fullFileReady.set(true)
+                                    return@Thread
+                                }
+                                fullFileClaimed.set(false)
+                                throw IOException(
+                                    "整曲 200 回退不完整: http=${resp.code}, expected=$totalLen, actual=${resp.bytesWritten}"
+                                )
+                            }
+
+                            if (resp.code == 200 && fullFileClaimed.get()) {
+                                // 其他线程已接管整曲 200 下载，本线程安静退出等待汇总
+                                return@Thread
+                            }
+                            if (resp.code != 206 || resp.bytesWritten != seg.length.toLong()) {
+                                throw IOException(
+                                    "分片 #$i 不完整: http=${resp.code}, expected=${seg.length}, actual=${resp.bytesWritten}"
+                                )
+                            }
+                        } catch (t2: Throwable) {
+                            try {
+                                fullRaf?.close()
+                            } catch (_: Throwable) {
+                            }
+                            if (chunkAdded > 0L) {
+                                doneBytes.addAndGet(-chunkAdded)
+                            }
+                            if (claimedFullThisChunk) {
+                                fullFileClaimed.set(false)
+                            }
+                            if (t2 is Http.RequestAbortedException && (abortFlag.get() || fullFileReady.get())) {
+                                return@Thread
+                            }
+                            if (failed.compareAndSet(false, true)) {
+                                errors.add(t2)
+                                threads.forEach { other -> if (other !== Thread.currentThread()) other.interrupt() }
+                            }
                             return@Thread
                         }
-                        if (resp.code != 206 || resp.body.size != seg.length) {
-                            throw IOException(
-                                "分片 #$i 不完整: http=${resp.code}, expected=${seg.length}, actual=${resp.body.size}"
-                            )
-                        }
-                        System.arraycopy(resp.body, 0, buf, seg.offset, seg.length)
-                        val d = done.addAndGet(seg.length)
-                        onProgress(minOf(1f, d.toFloat() / totalLen))
-                    } catch (t2: Throwable) {
-                        if (failed.compareAndSet(false, true)) {
-                            errors.add(t2)
-                            threads.forEach { other -> if (other !== Thread.currentThread()) other.interrupt() }
-                        }
-                        return@Thread
+                    }
+                }, "am-dl-$w")
+                t.isDaemon = true
+                threads.add(t)
+            }
+            threads.forEach { it.start() }
+
+            val deadline = System.currentTimeMillis() + 180_000L
+            try {
+                for (t in threads) {
+                    val remain = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+                    t.join(remain)
+                }
+            } catch (ie: InterruptedException) {
+                failed.set(true)
+                threads.forEach { it.interrupt() }
+                Thread.currentThread().interrupt()
+                throw ie
+            }
+
+            val stillAlive = threads.any { it.isAlive }
+            if (stillAlive) {
+                failed.set(true)
+                threads.forEach { it.interrupt() }
+                throw IOException("分片下载超时（超过 180 秒）")
+            }
+
+            if (abortFlag.get()) {
+                throw Http.RequestAbortedException("下载因并行任务失败而中止")
+            }
+
+            if (!fullFileReady.get()) {
+                if (errors.isNotEmpty()) {
+                    throw RuntimeException("分片下载失败：${errors[0].message}", errors[0])
+                }
+                if (doneBytes.get() != totalLen.toLong()) {
+                    throw IOException("音频下载不完整：expected=$totalLen, actual=${doneBytes.get()}")
+                }
+                onProgress(1f)
+                return totalLen.toLong()
+            }
+        }
+
+        // 若有工作线程接管了整曲 HTTP 200，关闭 destFile 后原子替换为 fullFallbackFile
+        if (destFile.exists()) destFile.delete()
+        if (!fullFallbackFile.renameTo(destFile)) {
+            fullFallbackFile.copyTo(destFile, overwrite = true)
+            fullFallbackFile.delete()
+        }
+        onProgress(1f)
+        return fullFileSize.get()
+    }
+
+    private fun downloadWholeToFile(
+        url: String,
+        headers: Map<String, String>,
+        totalLenHint: Int,
+        destFile: File,
+        abortFlag: AtomicBoolean,
+        onProgress: (Float) -> Unit
+    ): Long {
+        RandomAccessFile(destFile, "rw").use { raf ->
+            raf.setLength(0L)
+            val channel = raf.channel
+            var writePos = 0L
+            val sink = object : Http.ByteSink {
+                override fun onStart(code: Int, contentLength: Long, headers: Map<String, List<String>>): Boolean {
+                    writePos = 0L
+                    return code == 200 || code == 206
+                }
+
+                override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                    writeAllAt(channel, buffer, offset, length, writePos)
+                    writePos += length
+                }
+
+                override fun onRetryReset() {
+                    writePos = 0L
+                    try {
+                        raf.setLength(0L)
+                    } catch (_: Throwable) {
                     }
                 }
-            }, "am-dl-$w")
-            t.isDaemon = true
-            threads.add(t)
-        }
-        threads.forEach { it.start() }
-
-        val deadline = System.currentTimeMillis() + 180_000L
-        try {
-            for (t in threads) {
-                val remain = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                t.join(remain)
             }
-        } catch (ie: InterruptedException) {
-            failed.set(true)
-            threads.forEach { it.interrupt() }
-            Thread.currentThread().interrupt()
-            throw ie
-        }
 
-        val stillAlive = threads.any { it.isAlive }
-        if (stillAlive) {
-            failed.set(true)
-            threads.forEach { it.interrupt() }
-            throw IOException("分片下载超时（超过 180 秒）")
-        }
-
-        fullFileResult.get()?.let { whole ->
+            val res = Http.streamGet(
+                url = url,
+                headers = headers,
+                rangeStart = -1,
+                rangeEnd = -1,
+                readTimeoutMs = 60000,
+                sink = sink,
+                abortCheck = { abortFlag.get() },
+                onBytesRead = { read, total ->
+                    val denom = when {
+                        total > 0L -> total.toFloat()
+                        totalLenHint > 0 -> totalLenHint.toFloat()
+                        else -> 0f
+                    }
+                    val frac = if (denom > 0f) {
+                        (read.toFloat() / denom).coerceIn(0.03f, 0.99f)
+                    } else {
+                        (0.05 + 0.88 * (1.0 - kotlin.math.exp(-read.toDouble() / (4.0 * 1024 * 1024)))).toFloat()
+                    }
+                    onProgress(frac)
+                }
+            )
+            if (res.code != 200 && res.code != 206) {
+                throw IOException("整段音频下载失败: HTTP ${res.code}")
+            }
+            if (res.bytesWritten <= 0L) {
+                throw IOException("整段音频下载为空")
+            }
+            raf.setLength(res.bytesWritten)
             onProgress(1f)
-            return whole
+            return res.bytesWritten
         }
-
-        if (errors.isNotEmpty()) {
-            throw RuntimeException("分片下载失败：${errors[0].message}", errors[0])
-        }
-        if (done.get() != totalLen) {
-            throw IOException("音频下载不完整：expected=$totalLen, actual=${done.get()}")
-        }
-        return buf
     }
 }

@@ -115,6 +115,7 @@ class AppleApi(private val prefs: TokenStore) {
         prefs.remove("media_user_token")
         prefs.remove("favorite_playlist_id")
         prefs.remove("storefront")
+        AppleDownloader.clearLicenseServerCache()
     }
 
     /**

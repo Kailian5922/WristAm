@@ -27,6 +27,29 @@ object Http {
         val text: String get() = String(body, Charsets.UTF_8)
     }
 
+    class StreamResult(
+        val code: Int,
+        val bytesWritten: Long,
+        val headers: Map<String, List<String>>,
+        val errorBody: String = ""
+    )
+
+    class RequestAbortedException(message: String) : java.io.IOException(message)
+
+    /**
+     * 流式下载写入目标：将网络字节直接落盘（如 FileChannel / OutputStream），避免在 JVM 堆上拼装整首大数组。
+     */
+    interface ByteSink {
+        /** 收到 2xx 响应头时回调；返回 true 继续流式写入，返回 false 主动中止本次响应体读取。 */
+        fun onStart(code: Int, contentLength: Long, headers: Map<String, List<String>>): Boolean
+
+        /** 写入一段网络缓冲区数据。 */
+        fun write(buffer: ByteArray, offset: Int, length: Int)
+
+        /** 本次尝试发生瞬态网络异常、即将重试前回调，供调用方复位偏移或进度计数。 */
+        fun onRetryReset() {}
+    }
+
     /**
      * 发起一次 HTTP 请求。
      *
@@ -138,6 +161,179 @@ object Http {
                 throw t
             }
         }
+    }
+
+    /**
+     * 流式 GET 请求：使用 32 KB 固定缓冲区直接写入 [sink]，避免大文件在 JVM 堆上分配 ByteArrayOutputStream / ByteArray。
+     * 完整复用 Keep-Alive 连接池、429/502/503/504 退避重试、瞬态断连重试与中断/外部取消语义。
+     */
+    fun streamGet(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        connectTimeoutMs: Int = 15000,
+        readTimeoutMs: Int = 60000,
+        rangeStart: Int = -1,
+        rangeEnd: Int = -1,
+        sink: ByteSink,
+        abortCheck: (() -> Boolean)? = null,
+        onBytesRead: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): StreamResult {
+        val maxAttempts = 3
+        var attempts = 0
+        val buf = ByteArray(32 * 1024)
+
+        while (true) {
+            attempts++
+            var conn: HttpURLConnection? = null
+            var started = false
+            try {
+                if (Thread.currentThread().isInterrupted) {
+                    throw InterruptedException("HTTP stream request cancelled before start")
+                }
+                if (abortCheck?.invoke() == true) {
+                    throw RequestAbortedException("HTTP stream request aborted")
+                }
+
+                conn = (URL(url).openConnection() as HttpURLConnection)
+                conn.requestMethod = "GET"
+                conn.connectTimeout = connectTimeoutMs
+                conn.readTimeout = readTimeoutMs
+                conn.instanceFollowRedirects = true
+                conn.useCaches = false
+                for ((k, v) in headers) {
+                    conn.setRequestProperty(k, v)
+                }
+                if (rangeStart >= 0) {
+                    conn.setRequestProperty(
+                        "Range",
+                        if (rangeEnd >= 0) "bytes=$rangeStart-$rangeEnd" else "bytes=$rangeStart-"
+                    )
+                }
+
+                val code = conn.responseCode
+                val contentLen = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
+                val hs = HashMap<String, List<String>>()
+                for ((k, v) in conn.headerFields) {
+                    if (k != null) hs[k.lowercase()] = v ?: emptyList()
+                }
+
+                if (attempts < maxAttempts && (code == 429 || code == 502 || code == 503 || code == 504)) {
+                    try {
+                        (conn.errorStream ?: conn.inputStream)?.use { it.readSnippet(2048) }
+                    } catch (_: Throwable) {
+                    }
+                    val retryAfterSec = hs["retry-after"]?.firstOrNull()?.trim()?.toLongOrNull()
+                    val delayMs = ((retryAfterSec?.times(1000L)) ?: (500L * attempts)).coerceIn(300L, 5000L)
+                    Logx.w(TAG, "GET(stream) $url -> HTTP $code，${delayMs}ms 后重试 ($attempts/$maxAttempts)")
+                    sleepInterruptibly(delayMs)
+                    continue
+                }
+
+                if (code !in 200..299) {
+                    val errText = try {
+                        (conn.errorStream ?: conn.inputStream)?.use { it.readSnippet(4096) } ?: ""
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    if (code >= 400) {
+                        Logx.w(TAG, "GET(stream) $url -> HTTP $code body=${errText.take(160)}")
+                    }
+                    return StreamResult(code, 0L, hs, errText)
+                }
+
+                val proceed = sink.onStart(code, contentLen, hs)
+                if (!proceed) {
+                    try {
+                        conn.disconnect()
+                    } catch (_: Throwable) {
+                    }
+                    return StreamResult(code, 0L, hs)
+                }
+                started = true
+
+                val stream: InputStream? = try {
+                    conn.inputStream
+                } catch (_: Exception) {
+                    conn.errorStream
+                }
+                var downloaded = 0L
+                var lastReported = 0L
+                stream?.use { input ->
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw InterruptedException("HTTP stream read cancelled")
+                        }
+                        if (abortCheck?.invoke() == true) {
+                            throw RequestAbortedException("HTTP stream read aborted")
+                        }
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n > 0) {
+                            sink.write(buf, 0, n)
+                            downloaded += n
+                            if (onBytesRead != null && downloaded - lastReported >= 32 * 1024L) {
+                                lastReported = downloaded
+                                try {
+                                    onBytesRead(downloaded, contentLen)
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
+                    }
+                }
+                if (onBytesRead != null && downloaded > lastReported) {
+                    try {
+                        onBytesRead(downloaded, contentLen)
+                    } catch (_: Throwable) {
+                    }
+                }
+                return StreamResult(code, downloaded, hs)
+            } catch (t: Throwable) {
+                try {
+                    conn?.disconnect()
+                } catch (_: Throwable) {
+                }
+                if (t is InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw t
+                }
+                if (t is RequestAbortedException) {
+                    throw t
+                }
+                val isTransient = t is UnknownHostException ||
+                    t is SocketTimeoutException ||
+                    t is ConnectException ||
+                    t is SocketException ||
+                    t is EOFException ||
+                    t is SSLException
+                if (isTransient && attempts < maxAttempts) {
+                    if (started) {
+                        try {
+                            sink.onRetryReset()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    val delayMs = 400L * attempts
+                    Logx.w(TAG, "GET(stream) $url 网络重试 ($attempts/$maxAttempts): ${t.javaClass.simpleName}: ${t.message}")
+                    sleepInterruptibly(delayMs)
+                    continue
+                }
+                throw t
+            }
+        }
+    }
+
+    private fun InputStream.readSnippet(maxBytes: Int): String {
+        val out = ByteArrayOutputStream(minOf(maxBytes, 1024))
+        val buf = ByteArray(minOf(maxBytes, 1024))
+        var total = 0
+        while (total < maxBytes) {
+            val n = read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     private fun sleepInterruptibly(ms: Long) {

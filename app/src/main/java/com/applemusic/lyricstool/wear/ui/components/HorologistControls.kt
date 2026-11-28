@@ -370,10 +370,28 @@ class MorphedScallopShape(
     }
 }
 
+private class CachedOuterScallopMorph {
+    var diameterPx: Float = -1f
+    var morph: Morph? = null
+
+    fun getOrCreate(outerDiameterPx: Float): Morph {
+        val existing = morph
+        if (existing != null && diameterPx == outerDiameterPx) return existing
+        val cornerRadiusPx = (outerDiameterPx * (10f / 68f)).coerceAtLeast(2f)
+        val circlePolygon = HorologistShapes.pillPolygon(outerDiameterPx, outerDiameterPx)
+        val outerScallop = HorologistShapes.outerScallopPolygon(outerDiameterPx, cornerRadiusPx)
+        val scaledScallop = with(HorologistShapes) { outerScallop.scaleToSize(outerDiameterPx) }
+        return Morph(circlePolygon, scaledScallop).also {
+            diameterPx = outerDiameterPx
+            morph = it
+        }
+    }
+}
+
 /**
  * 高效节能的变形波浪环形进度条：
  * - 仅在 [isPreparing] 为 true 时才启动 60fps 旋转动画，静止/正常播放零后台空转耗电；
- * - 路径形变（Morph + PathMeasure）与进度段绘制分离，稳态播放无需每帧重建多边形；
+ * - 路径形变（Morph + PathMeasure）与进度段绘制分离，按容器尺寸缓存多边形 Morph，形变期间不重复重建多边形；
  * - 按 `size.minDimension` 动态缩放，适配任意容器尺寸；
  * - 通过 [progressProvider] 在绘制阶段读取进度，避免父级高频重组。
  */
@@ -413,17 +431,14 @@ fun HorologistWavyProgressIndicator(
     val androidPathInstance = remember { AndroidPath() }
     val mutableCubic = remember { MutableCubic() }
     val pathMeasurer = remember { PathMeasure() }
+    val morphCache = remember { CachedOuterScallopMorph() }
 
     Spacer(
         modifier = modifier
             .fillMaxSize()
             .drawWithCache {
                 val outerDiameterPx = (size.minDimension - stroke.width * 2.2f).coerceAtLeast(16f)
-                val cornerRadiusPx = (outerDiameterPx * (10f / 68f)).coerceAtLeast(2f)
-                val circlePolygon = HorologistShapes.pillPolygon(outerDiameterPx, outerDiameterPx)
-                val outerScallop = HorologistShapes.outerScallopPolygon(outerDiameterPx, cornerRadiusPx)
-                val scaledScallop = with(HorologistShapes) { outerScallop.scaleToSize(outerDiameterPx) }
-                val morph = Morph(circlePolygon, scaledScallop)
+                val morph = morphCache.getOrCreate(outerDiameterPx)
 
                 val p = morphProgress.value
                 val path = morph

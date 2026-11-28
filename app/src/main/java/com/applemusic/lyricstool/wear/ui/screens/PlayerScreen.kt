@@ -505,6 +505,8 @@ fun PlayerScreen(
     }
 }
 
+private val SleepTimerBadgeShape = RoundedCornerShape(50)
+
 @Composable
 private fun SleepTimerBadge(
     endElapsedRealtimeMs: Long,
@@ -528,15 +530,14 @@ private fun SleepTimerBadge(
 
     if (remainingMs <= 0L) return
 
-    val badgeShape = RoundedCornerShape(50)
     Row(
         modifier = modifier
-            .clip(badgeShape)
+            .clip(SleepTimerBadgeShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f))
             .border(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                shape = badgeShape
+                shape = SleepTimerBadgeShape
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 1.5.dp),
