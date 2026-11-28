@@ -26,6 +26,16 @@
 -keep class com.applemusic.lyricstool.data.FetchedLyrics { *; }
 -keep class com.applemusic.lyricstool.data.AppleMusicUserTokenStorage { *; }
 
+# Keep rust-anything generated JNI runtime, native entry points, and Rust->JVM error class
+-keep class rustanything.SongDecryptRsNative { *; }
+-keep class rustanything.RustAnythingError { *; }
+-keep class rustanything.RustAnythingJson { *; }
+-keep class rustanything.RustAnythingJson$** { *; }
+-keep class rustanything.RustAnythingWire { *; }
+-keep class rustanything.RustAnythingWire$** { *; }
+-keep class com.applemusic.android.decrypt.NativeSongDecryptor { *; }
+-keep class com.applemusic.android.decrypt.SongDecryptor { *; }
+
 # Suppress optional API 36 / Media3 / ICU warnings on older compile/runtime checks
 -dontwarn android.icu.text.Transliterator
 -dontwarn androidx.media3.**

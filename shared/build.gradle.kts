@@ -22,8 +22,22 @@ android {
     }
 }
 
+val syncRustAnythingJni = tasks.register<Sync>("syncRustAnythingJni") {
+    from(rootProject.file("rust/song-decrypt-rs/java/rustanything"))
+    into(layout.buildDirectory.dir("generated/rust-anything-jni/rustanything"))
+}
+
+android.sourceSets.named("main") {
+    java.srcDir(syncRustAnythingJni.map { it.destinationDir.parentFile })
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncRustAnythingJni)
+}
+
 dependencies {
     implementation(project(":lyrics-core"))
+    implementation(project(":decrypt-core"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")

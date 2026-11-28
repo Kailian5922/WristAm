@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "LyricsWear"
-include(":lyrics-core", ":shared", ":app", ":phone")
+include(":lyrics-core", ":decrypt-core", ":shared", ":app", ":phone")

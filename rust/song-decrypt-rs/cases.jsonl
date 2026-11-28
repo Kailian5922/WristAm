@@ -1,0 +1,352 @@
+{"fn":"expandIvHex","args":["abΣΊΣΥΦΟΣ"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":[".leading"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["﻿bom"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["ünïcödé"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["ΣΊΣΥΦΟΣ"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":[":"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["  padded  "],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["ns:key.path"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["emoji \ud83d\udc4d\ud83c\udffd mix"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["a"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["{name} has {count} items"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["line1\nline2./x/**/*.json"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["ns:key.patha\ud83d\ude00b\ud83d\ude00c"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["éHELLO"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["İstanbulkey_name-1"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["a:b:c"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["./x/**/*.jsonΣΊΣΥΦΟΣ"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":[".leadingünïcödé"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["tab\tseparated"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["src/a/b.ts"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":[":ab"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["trailing.ab"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["a.b.ca:b:c"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["abc{name} has {count} items"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["{name} has {count} itemsHELLO"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["trailing."],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":[".leading  padded  "],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":[""],"ok":"00000000000000000000000000000000"}
+{"fn":"expandIvHex","args":["a.b.c"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["absrc/a/b.ts"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["İstanbul{name} has {count} items"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["key_name-1"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["a\ud83d\ude00b\ud83d\ude00c"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":[":a:b:c"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["HELLO"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["İstanbul"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["ab"],"ok":"ab000000000000000000000000000000"}
+{"fn":"expandIvHex","args":["straße"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["ns:key.patha:b:c"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["  padded  ab"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["héllo wörld"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["\ud83d\udc4d\ud83c\udffd thumbs"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["日本語"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["é"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["ılık ırmak"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["a b"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["a\ud83d\ude00b"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["a²b x½ y①"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["aⅠb Ⅻ"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["a\ud801\udc00b \ud835\udc00bc"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["कि ٣٤"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["﻿bom","ünïcödésrc/a/b.ts","HELLO:"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["straße","line1\nline2HELLO","key_name-1"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["./x/**/*.json","ab","X/**/*.JS"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["e-","key_name-1",".leading"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":[".leading","a","ünïcödé"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a.b.c","a..b","key_name-1"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["src/a/b.ts﻿bom","ünïcödé","HELLOstraße"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ΣΊΣΥΦΟΣ","emoji \ud83d\udc4d\ud83c\udffd mix","key_name-1"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["tab\tseparated","\ud83d\ude00","Hello World"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ns:key.pathHELLO",".leadingstraße","key_name-1"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["abc","a..b:","tab\tseparated"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["hello","a\ud83d\ude00b\ud83d\ude00c","ΣΊΣΥΦΟΣ"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["key_name-1Hello World","src/a/b.ts","a\ud83d\ude00b\ud83d\ude00c"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["straße","\ud83d\ude00","TRA"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ns:key.path","  padded  ","Hello World"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ünïcödé","key_name-1","{name} has {count} items"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["e","é","HELLO"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["tab\tseparated",":","tab\tseparated"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ABC","abc","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a:b:ctrailing.","Hello Worlda:b:c","日本語のテキスト"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["hello","trailing.","İstanbul"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ns:key.pathİstanbul","emoji \ud83d\udc4d\ud83c\udffd mix","abcİstanbul"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["src/a/b.ts","straße\ud83d\ude00","Hello World"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["B","src/a/b.ts",":"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["src/a/b.tshello world","d","日本語のテキストünïcödé"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["nïc","ΣΊΣΥΦΟΣ","\ud83d\ude00ünïcödé"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":[":","  padded  ","a..b"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":[".T","key_name-1","src/a/b.ts"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":[".leading","  padded  ","line1\nline2emoji \ud83d\udc4d\ud83c\udffd mix"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a..b","İstanbul","hello"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ünïcödétab\tseparated","ns:key.path","﻿bom"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["hello worldünïcödé","","a\ud83d\ude00b\ud83d\ude00c"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a.b.c","abc","a"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ns:key.path","  padded  :","ab"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["emoji \ud83d\udc4d\ud83c\udffd mix","src/a/b.ts{name} has {count} items","﻿bom"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["straße","a","tab\tseparated"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["key_name-1:","line1\nline2","a"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["HELLO","straße","ab"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["tab\tseparated","ted","é"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["héllo wörld","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["\ud83d\udc4d\ud83c\udffd thumbs","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["日本語","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must be 16 bytes (32 hex chars)","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["é","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["İstanbul","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["straße","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ılık ırmak","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a b","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["ΣΊΣΥΦΟΣ","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["﻿bom","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a²b x½ y①","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["aⅠb Ⅻ","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud801\udc00b \ud835\udc00bc","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["कि ٣٤","./x/**/*.json\ud83d\ude00","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","héllo wörld","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","\ud83d\udc4d\ud83c\udffd thumbs","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","日本語","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","é","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","İstanbul","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","straße","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","ılık ırmak","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","a b","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","ΣΊΣΥΦΟΣ","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","a\ud83d\ude00b","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","﻿bom","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","a²b x½ y①","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","aⅠb Ⅻ","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","a\ud801\udc00b \ud835\udc00bc","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","कि ٣٤","straße"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","héllo wörld"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","\ud83d\udc4d\ud83c\udffd thumbs"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","日本語"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00",""],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","é"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","İstanbul"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","ılık ırmak"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","a b"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","ΣΊΣΥΦΟΣ"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","a\ud83d\ude00b"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","﻿bom"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","a²b x½ y①"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","aⅠb Ⅻ"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","a\ud801\udc00b \ud835\udc00bc"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json\ud83d\ude00","कि ٣٤"],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["ünïcödé","  padded  ","a:b:c",2147483647,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["line1\nline2","Hello World","tab\tseparated",255,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["O","hello","tab\tseparated",2147483647,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a.b.c","İstanbul","ünïcödé",2147483647,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["日本語のテキスト",":","straße",-100,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a..b日本語のテキスト","straße","src/a/b.tsİstanbul",255,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a.b.c","a..ba\ud83d\ude00b\ud83d\ude00c","a..b",255,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["ΣΊΣΥΦΟΣ﻿bom","key_name-1","é",-1,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["  padded  ","a","ab",1,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["HELLO","src/a/b.ts","line1\nline2",1,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["src/a/b.ts","src/a/b.ts","日本語のテキストhello world",2147483647,false],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["hell","日本語のテキスト","hello world",0,false],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a.leading",".leadingsrc/a/b.ts","Hello World",42,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["","./x/**/*.j","./x/**/*.json",-100,true],"error":"keyHex must be 16 bytes (32 hex chars)","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[":tab\tseparated","b.","a.b.c",-2147483648,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["HELLO","t",".leadingİstanbul",1,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["  padded  ","日本語のテキストa:b:c","./x/**/*.json",255,false],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["abc","key_name-1é","abc",2,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["key_name-1","ey_name-","ns:key.path",1,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["line1\nline2","Hello World","a.b.cΣΊΣΥΦΟΣ",7,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","ling","trailing.",2,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["é","İstanbul","a\ud83d\ude00b\ud83d\ude00c\ud83d\ude00",255,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a:b:c","b:","emoji \ud83d\udc4d\ud83c\udffd mix",100,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["İstanbul",":","{name} has {count} items",7,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["ΣΊΣΥΦΟΣ","Hello World","tab\tseparated",100,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["b\ud83d\ude00","\ud83d\ude00a\ud83d\ude00b\ud83d\ude00c","./x/**/*.json",2,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["./x/**/*.json:","trailing.","ünïcödé日本語のテキスト",1,false],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["b.",".leading","a.b.c",-2147483648,false],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["日本語のテキスト","tab\tseparated","",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["é","Hello World","{name} has {count} items.leading",255,false],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["ab","a:b:c","éab",255,true],"error":"keyHex must be 16 bytes (32 hex chars)","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["{name} has {count} items","hello world","rl",42,false],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a:b:c",":B:","src/a/b.tssrc/a/b.ts",42,false],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["ΣΊΣΥΦΟΣünïcödé",".leadingabc",":emoji \ud83d\udc4d\ud83c\udffd mix",255,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["Hello World",".",".leading",-100,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["src/a/b.ts","  padded  ","\ud83d\ude00",42,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["ünïcödé","me","key_name-1ΣΊΣΥΦΟΣ",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["héllo wörld",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["\ud83d\udc4d\ud83c\udffd thumbs",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["日本語",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["",":","{name} has {count} items",0,true],"error":"keyHex must be 16 bytes (32 hex chars)","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["é",":","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["İstanbul",":","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["straße",":","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["ılık ırmak",":","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a b",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["ΣΊΣΥΦΟΣ",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a\ud83d\ude00b",":","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["﻿bom",":","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a²b x½ y①",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["aⅠb Ⅻ",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["a\ud801\udc00b \ud835\udc00bc",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["कि ٣٤",":","{name} has {count} items",0,true],"error":"keyHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","héllo wörld","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","\ud83d\udc4d\ud83c\udffd thumbs","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","日本語","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","é","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","İstanbul","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","straße","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","ılık ırmak","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","a b","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","ΣΊΣΥΦΟΣ","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","a\ud83d\ude00b","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","﻿bom","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","a²b x½ y①","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","aⅠb Ⅻ","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","a\ud801\udc00b \ud835\udc00bc","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading","कि ٣٤","{name} has {count} items",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","héllo wörld",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","\ud83d\udc4d\ud83c\udffd thumbs",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","日本語",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","é",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","İstanbul",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","straße",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","ılık ırmak",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","a b",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","ΣΊΣΥΦΟΣ",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","a\ud83d\ude00b",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","﻿bom",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","a²b x½ y①",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","aⅠb Ⅻ",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","a\ud801\udc00b \ud835\udc00bc",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","कि ٣٤",0,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","{name} has {count} items",-7,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":[".leading",":","{name} has {count} items",-1,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","hello world.leading",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a\ud83d\ude00b\ud83d\ude00c","  padded  ",false],"error":"Input file not found: a\ud83d\ude00b\ud83d\ude00c","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["\ud83d\ude00","ab",false],"error":"Input file not found: \ud83d\ude00","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["ns:key.path","﻿bomab",false],"error":"Input file not found: ns:key.path","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["RC/A/B","src/a/b.ts",true],"error":"Input file not found: RC/A/B","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["","emoji \ud83d\udc4d\ud83c\udffd mix",true],"error":"inputPath must not be blank","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["key_name-1İstanbul","a:b:c",false],"error":"Input file not found: key_name-1İstanbul","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a.b.c","a..b",true],"error":"Input file not found: a.b.c","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["  padded  ns:key.path","D ",true],"error":"Input file not found:   padded  ns:key.path","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["","HELLO",true],"error":"inputPath must not be blank","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["hello world",".leading",true],"error":"Input file not found: hello world","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["\ud83d\ude00a:b:c","src/a/b.ts",false],"error":"Input file not found: \ud83d\ude00a:b:c","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["İstanbul","é",false],"error":"Input file not found: İstanbul","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["﻿bom","a\ud83d\ude00b\ud83d\ude00c",false],"error":"Input file not found: ﻿bom","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["{name} has {count} itemsİstanbul","\ud83d\ude00",true],"error":"Input file not found: {name} has {count} itemsİstanbul","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["trailing.","日本語のテキスト",false],"error":"Input file not found: trailing.","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["emoji \ud83d\udc4d\ud83c\udffd mix","abca:b:c",true],"error":"Input file not found: emoji \ud83d\udc4d\ud83c\udffd mix","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["hello","straße",false],"error":"Input file not found: hello","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a","HELLO",false],"error":"Input file not found: a","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["{name} has {count} itemsa:b:c","hello world",true],"error":"Input file not found: {name} has {count} itemsa:b:c","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a\ud83d\ude00b\ud83d\ude00c","helloline1\nline2",false],"error":"Input file not found: a\ud83d\ude00b\ud83d\ude00c","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["trailing.","a\ud83d\ude00b\ud83d\ude00ctrailing.",false],"error":"Input file not found: trailing.","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a\ud83d\ude00b\ud83d\ude00c","a:b:c",true],"error":"Input file not found: a\ud83d\ude00b\ud83d\ude00c","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["ame-1","key_name-1",false],"error":"Input file not found: ame-1","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["Hello World","{name} has {count} items",true],"error":"Input file not found: Hello World","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["{name} has {count} items﻿bom",".leading",false],"error":"Input file not found: {name} has {count} items﻿bom","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a:b:c","",true],"error":"Input file not found: a:b:c","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["","ns:key.pathΣΊΣΥΦΟΣ",false],"error":"inputPath must not be blank","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["ab","emoji \ud83d\udc4d\ud83c\udffd mix",true],"error":"Input file not found: ab","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["日本語のテキスト","キ",true],"error":"Input file not found: 日本語のテキスト","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["ΣΊΣΥΦΟ",":ΣΊΣΥΦΟΣ",false],"error":"Input file not found: ΣΊΣΥΦΟ","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["ΣΊΣΥΦΟΣ","{name} has {count} items",true],"error":"Input file not found: ΣΊΣΥΦΟΣ","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["ns:key.pathab","s:ke",true],"error":"Input file not found: ns:key.pathab","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a","emoji \ud83d\udc4d\ud83c\udffd mix",false],"error":"Input file not found: a","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":[".leading","hello",true],"error":"Input file not found: .leading","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["\ud83d\ude00","hello.leading",false],"error":"Input file not found: \ud83d\ude00","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":[".leading","",false],"error":"Input file not found: .leading","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["﻿bom","key_name-1",true],"error":"Input file not found: ﻿bom","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["key_name-1","HELLO",true],"error":"Input file not found: key_name-1","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":[":",":",false],"error":"Input file not found: :","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["héllo wörld","hello world.leading",true],"error":"Input file not found: héllo wörld","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["\ud83d\udc4d\ud83c\udffd thumbs","hello world.leading",true],"error":"Input file not found: \ud83d\udc4d\ud83c\udffd thumbs","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["日本語","hello world.leading",true],"error":"Input file not found: 日本語","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["","hello world.leading",true],"error":"inputPath must not be blank","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["İstanbul","hello world.leading",true],"error":"Input file not found: İstanbul","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["straße","hello world.leading",true],"error":"Input file not found: straße","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["ılık ırmak","hello world.leading",true],"error":"Input file not found: ılık ırmak","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family","hello world.leading",true],"error":"Input file not found: \ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a b","hello world.leading",true],"error":"Input file not found: a b","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["ΣΊΣΥΦΟΣ","hello world.leading",true],"error":"Input file not found: ΣΊΣΥΦΟΣ","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a\ud83d\ude00b","hello world.leading",true],"error":"Input file not found: a\ud83d\ude00b","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["﻿bom","hello world.leading",true],"error":"Input file not found: ﻿bom","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a²b x½ y①","hello world.leading",true],"error":"Input file not found: a²b x½ y①","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["aⅠb Ⅻ","hello world.leading",true],"error":"Input file not found: aⅠb Ⅻ","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["a\ud801\udc00b \ud835\udc00bc","hello world.leading",true],"error":"Input file not found: a\ud801\udc00b \ud835\udc00bc","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["कि ٣٤","hello world.leading",true],"error":"Input file not found: कि ٣٤","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","héllo wörld",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","\ud83d\udc4d\ud83c\udffd thumbs",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","日本語",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","é",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","İstanbul",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","straße",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","ılık ırmak",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","\ud83d\udc68‍\ud83d\udc69‍\ud83d\udc67 family",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","a b",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","ΣΊΣΥΦΟΣ",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","a\ud83d\ude00b",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","﻿bom",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","a²b x½ y①",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","aⅠb Ⅻ",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","a\ud801\udc00b \ud835\udc00bc",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["é","कि ٣٤",true],"error":"Input file not found: é","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":[""],"ok":"00000000000000000000000000000000"}
+{"fn":"expandIvHex","args":["01020304"],"ok":"01020304000000000000000000000000"}
+{"fn":"expandIvHex","args":["0102030405060708"],"ok":"01020304050607080000000000000000"}
+{"fn":"expandIvHex","args":["0102030405060708AABBCCDDEEFF1122"],"ok":"01020304050607080000000000000000"}
+{"fn":"expandIvHex","args":["  DeAdBeEf00112233  "],"ok":"deadbeef001122330000000000000000"}
+{"fn":"expandIvHex","args":["abc"],"error":"ivHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"expandIvHex","args":["zzzz"],"error":"ivHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["2b7e151628aed2a6abf7158809cf4f3c","f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff","874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee"],"ok":"6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"}
+{"fn":"decryptAesCtrHex","args":["2b7e151628aed2a6abf7158809cf4f3c","f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",""],"ok":""}
+{"fn":"decryptAesCtrHex","args":["2b7e151628aed2a6abf7158809cf4f3c","f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff","87"],"ok":"6b"}
+{"fn":"decryptAesCtrHex","args":["2b7e151628aed2a6abf7158809cf4f3c","f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff","874d6191b620e3261bef6864990db6"],"ok":"6bc1bee22e409f96e93d7e11739317"}
+{"fn":"decryptAesCtrHex","args":["2b7e151628aed2a6abf7158809cf4f3c","f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff","874d6191b620e3261bef6864990db6ce98"],"ok":"6bc1bee22e409f96e93d7e117393172aae"}
+{"fn":"decryptAesCtrHex","args":["00112233445566778899aabbccddeeff","ffffffffffffffffffffffffffffffff","00000000000000000000000000000000000000000000000000000000000000000000000000000000"],"ok":"64b19314c31af45accdf7e3c4db79f0dfde4fbae4a09e020eff722969f83832b84d4c9c08b4f4828"}
+{"fn":"decryptAesCtrHex","args":["0011","f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff","00"],"error":"keyHex must be 16 bytes (32 hex chars)","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["2b7e151628aed2a6abf7158809cf4f3c","0011","00"],"error":"ivHex must be 16 bytes (32 hex chars)","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz","f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff","00"],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptAesCtrHex","args":["2b7e151628aed2a6abf7158809cf4f3c","f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff","0"],"error":"dataHex must have even hex length","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","out_f1_remux_w1.m4a",1,true],"ok":"fragments=4|samples=128|decBytes=32128|outBytes=33240|remuxed=true|sha256=1384b0984afc108b5b21cac98812b28cfacd365b69f0b68989750afbca9b3021"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","out_f1_remux_w4.m4a",4,true],"ok":"fragments=4|samples=128|decBytes=32128|outBytes=33240|remuxed=true|sha256=1384b0984afc108b5b21cac98812b28cfacd365b69f0b68989750afbca9b3021"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","out_f1_fmp4.m4a",2,false],"ok":"fragments=4|samples=128|decBytes=32128|outBytes=34052|remuxed=false|sha256=809ca87318e874463731748d6076be16373baf07883ce6758d2366768b736ac6"}
+{"fn":"decryptSongFile","args":["00112233445566778899AABBCCDDEEFF","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_16byte_iv_tfhd.m4a","out_f2_remux.m4a",4,true],"ok":"fragments=2|samples=48|decBytes=12288|outBytes=13068|remuxed=true|sha256=b13347668c257c6f24591bb5cf0c24cede104b2121e4512073a6b42b6970efdb"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_16byte_iv_tfhd.m4a","out_f2_fmp4.m4a",1,false],"ok":"fragments=2|samples=48|decBytes=12288|outBytes=13040|remuxed=false|sha256=baeac1d50f801ba34366e81ec7217ae91f86d70b4fb70374d531cc99ec55b430"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/subsamples_enct_stss.m4a","out_f3_remux.m4a",4,true],"ok":"fragments=2|samples=32|decBytes=4656|outBytes=5776|remuxed=true|sha256=12736af523785a44351274e326b792cec8c426a2c7c2c86f981597322c07d17e"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/subsamples_enct_stss.m4a","out_f3_fmp4.m4a",1,false],"ok":"fragments=2|samples=32|decBytes=4656|outBytes=6052|remuxed=false|sha256=c9cf71feaa2e402690ecda39eaeb7f82ec187c44ddc34ec365e9f93b8e74b088"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_multi_trun_largesize.m4a","out_f4_remux.m4a",4,true],"ok":"fragments=2|samples=13|decBytes=2700|outBytes=6700|remuxed=false|sha256=df8ef17fda3dcacc43a582b88154026750b8d855f14893ed872570214a9bc76e"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_multi_trun_largesize.m4a","out_f4_fmp4.m4a",1,false],"ok":"fragments=2|samples=13|decBytes=2700|outBytes=6700|remuxed=false|sha256=df8ef17fda3dcacc43a582b88154026750b8d855f14893ed872570214a9bc76e"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_remuxable.m4a","out_f7_v1_remux.m4a",4,true],"ok":"fragments=2|samples=13|decBytes=2700|outBytes=6172|remuxed=true|sha256=a81955637edb460e72c3e45029f1da1ca205e5f617903bde6b5be2b405162517"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/bench_track.m4a","out_f6_bench.m4a",4,true],"ok":"fragments=10|samples=640|decBytes=178960|outBytes=182144|remuxed=true|sha256=f11465d3ba47d78f6962a729ada1858dab4e5cdbd43c624adb1185d3fa8acb27"}
+{"fn":"decryptSongFile","args":["1234","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","err.m4a",1,true],"error":"keyHex must be 16 bytes (32 hex chars)","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","err.m4a",1,true],"error":"keyHex contains invalid hex characters","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","","err.m4a",1,true],"error":"inputPath must not be blank","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","nonexistent_fixture_999.m4a","err.m4a",1,true],"error":"Input file not found: nonexistent_fixture_999.m4a","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","",1,true],"error":"outputPath must not be blank","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","bad\u0000out.m4a",1,true],"error":"outputPath contains NUL character","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a",".",1,true],"error":"outputPath is a directory: .","error_type":"IllegalArgumentException"}
+{"fn":"decryptSongFile","args":["00112233445566778899aabbccddeeff","D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/plain_mp4_no_moof.m4a","err_no_moof.m4a",1,true],"error":"No encrypted audio samples decrypted","error_type":"IllegalStateException"}
+{"fn":"cleanAndRemuxFile","args":["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","clean_f1_remux.m4a",true],"ok":"outBytes=33240|remuxed=true|sha256=021015de9cb70ae5ef26ecf854893f018a61bcdfc14cda20750a9f219d1567a6"}
+{"fn":"cleanAndRemuxFile","args":["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a","clean_f1_fmp4.m4a",false],"ok":"outBytes=34052|remuxed=false|sha256=23c5cd3fe0725c10fd52fd09a604a07616b6463e85f99e7a469f18678ce4a52a"}
+{"fn":"cleanAndRemuxFile","args":["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/subsamples_enct_stss.m4a","clean_f3_remux.m4a",true],"ok":"outBytes=5776|remuxed=true|sha256=08f85f0a271dfe8020c90c320b64400f88d8b0f73a2049461d69f28d249ea688"}
+{"fn":"cleanAndRemuxFile","args":["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_multi_trun_largesize.m4a","clean_f4_remux.m4a",true],"ok":"outBytes=6700|remuxed=false|sha256=3cd444b5df1ba9790db1d39c1648aec37cba3c8b8fe324aef852f408f35f2b32"}
+{"fn":"cleanAndRemuxFile","args":["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_remuxable.m4a","clean_f7_v1_remux.m4a",true],"ok":"outBytes=6172|remuxed=true|sha256=a1b1dce1a95429b5083e48d4d429ef165fb28c1e75090b2df4287e6b887e7957"}
+{"fn":"cleanAndRemuxFile","args":["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/plain_mp4_no_moof.m4a","clean_f5_plain.m4a",true],"ok":"outBytes=816|remuxed=false|sha256=7dcb7a2c6751cf514877110045cd8cd42be858990c5af6d818c310ffe6e3a083"}
+{"fn":"cleanAndRemuxFile","args":["","err.m4a",true],"error":"inputPath must not be blank","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["missing_file_999.m4a","err.m4a",true],"error":"Input file not found: missing_file_999.m4a","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/plain_mp4_no_moof.m4a","",true],"error":"outputPath must not be blank","error_type":"IllegalArgumentException"}
+{"fn":"cleanAndRemuxFile","args":["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/plain_mp4_no_moof.m4a",".",true],"error":"outputPath is a directory: .","error_type":"IllegalArgumentException"}

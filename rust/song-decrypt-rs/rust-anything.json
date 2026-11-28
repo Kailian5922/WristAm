@@ -1,0 +1,153 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../../decrypt-core",
+  "unit": "src/main/java/com/applemusic/android/decrypt/",
+  "language": "kotlin",
+  "kind": "ffi",
+  "crate_name": "song-decrypt-rs",
+  "exports": [
+    {
+      "name": "expandIvHex",
+      "file": "src/main/java/com/applemusic/android/decrypt/SongDecryptor.kt",
+      "line": 22,
+      "params": [
+        {
+          "name": "ivHex",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "com.applemusic.android.decrypt.SongDecryptor.expandIvHex(String ivHex)"
+    },
+    {
+      "name": "decryptAesCtrHex",
+      "file": "src/main/java/com/applemusic/android/decrypt/SongDecryptor.kt",
+      "line": 31,
+      "params": [
+        {
+          "name": "keyHex",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "ivHex",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "dataHex",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "com.applemusic.android.decrypt.SongDecryptor.decryptAesCtrHex(String keyHex, String ivHex, String dataHex)"
+    },
+    {
+      "name": "decryptSongFile",
+      "file": "src/main/java/com/applemusic/android/decrypt/SongDecryptor.kt",
+      "line": 56,
+      "params": [
+        {
+          "name": "keyHex",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "inputPath",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "outputPath",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "workers",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false,
+          "native_type": "int"
+        },
+        {
+          "name": "remux",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "native_type": "boolean"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "com.applemusic.android.decrypt.SongDecryptor.decryptSongFile(String keyHex, String inputPath, String outputPath, Int workers, Boolean remux)"
+    },
+    {
+      "name": "cleanAndRemuxFile",
+      "file": "src/main/java/com/applemusic/android/decrypt/SongDecryptor.kt",
+      "line": 92,
+      "params": [
+        {
+          "name": "inputPath",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "outputPath",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false,
+          "native_type": "String"
+        },
+        {
+          "name": "remux",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false,
+          "native_type": "boolean"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "native_return": "String",
+      "prototype": "com.applemusic.android.decrypt.SongDecryptor.cleanAndRemuxFile(String inputPath, String outputPath, Boolean remux)"
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "end_state": "bindings"
+}

@@ -1,0 +1,46 @@
+{"fn": "expandIvHex", "args": [""]}
+{"fn": "expandIvHex", "args": ["01020304"]}
+{"fn": "expandIvHex", "args": ["0102030405060708"]}
+{"fn": "expandIvHex", "args": ["0102030405060708AABBCCDDEEFF1122"]}
+{"fn": "expandIvHex", "args": ["  DeAdBeEf00112233  "]}
+{"fn": "expandIvHex", "args": ["abc"]}
+{"fn": "expandIvHex", "args": ["zzzz"]}
+{"fn": "decryptAesCtrHex", "args": ["2b7e151628aed2a6abf7158809cf4f3c", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee"]}
+{"fn": "decryptAesCtrHex", "args": ["2b7e151628aed2a6abf7158809cf4f3c", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", ""]}
+{"fn": "decryptAesCtrHex", "args": ["2b7e151628aed2a6abf7158809cf4f3c", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "87"]}
+{"fn": "decryptAesCtrHex", "args": ["2b7e151628aed2a6abf7158809cf4f3c", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "874d6191b620e3261bef6864990db6"]}
+{"fn": "decryptAesCtrHex", "args": ["2b7e151628aed2a6abf7158809cf4f3c", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "874d6191b620e3261bef6864990db6ce98"]}
+{"fn": "decryptAesCtrHex", "args": ["00112233445566778899aabbccddeeff", "ffffffffffffffffffffffffffffffff", "00000000000000000000000000000000000000000000000000000000000000000000000000000000"]}
+{"fn": "decryptAesCtrHex", "args": ["0011", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "00"]}
+{"fn": "decryptAesCtrHex", "args": ["2b7e151628aed2a6abf7158809cf4f3c", "0011", "00"]}
+{"fn": "decryptAesCtrHex", "args": ["zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "00"]}
+{"fn": "decryptAesCtrHex", "args": ["2b7e151628aed2a6abf7158809cf4f3c", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff", "0"]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "out_f1_remux_w1.m4a", 1, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "out_f1_remux_w4.m4a", 4, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "out_f1_fmp4.m4a", 2, false]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899AABBCCDDEEFF", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_16byte_iv_tfhd.m4a", "out_f2_remux.m4a", 4, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_16byte_iv_tfhd.m4a", "out_f2_fmp4.m4a", 1, false]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/subsamples_enct_stss.m4a", "out_f3_remux.m4a", 4, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/subsamples_enct_stss.m4a", "out_f3_fmp4.m4a", 1, false]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_multi_trun_largesize.m4a", "out_f4_remux.m4a", 4, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_multi_trun_largesize.m4a", "out_f4_fmp4.m4a", 1, false]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_remuxable.m4a", "out_f7_v1_remux.m4a", 4, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/bench_track.m4a", "out_f6_bench.m4a", 4, true]}
+{"fn": "decryptSongFile", "args": ["1234", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "err.m4a", 1, true]}
+{"fn": "decryptSongFile", "args": ["zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "err.m4a", 1, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "", "err.m4a", 1, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "nonexistent_fixture_999.m4a", "err.m4a", 1, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "", 1, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "bad\u0000out.m4a", 1, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", ".", 1, true]}
+{"fn": "decryptSongFile", "args": ["00112233445566778899aabbccddeeff", "D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/plain_mp4_no_moof.m4a", "err_no_moof.m4a", 1, true]}
+{"fn": "cleanAndRemuxFile", "args": ["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "clean_f1_remux.m4a", true]}
+{"fn": "cleanAndRemuxFile", "args": ["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/apple_aac_8byte_iv.m4a", "clean_f1_fmp4.m4a", false]}
+{"fn": "cleanAndRemuxFile", "args": ["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/subsamples_enct_stss.m4a", "clean_f3_remux.m4a", true]}
+{"fn": "cleanAndRemuxFile", "args": ["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_multi_trun_largesize.m4a", "clean_f4_remux.m4a", true]}
+{"fn": "cleanAndRemuxFile", "args": ["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/v1_64bit_remuxable.m4a", "clean_f7_v1_remux.m4a", true]}
+{"fn": "cleanAndRemuxFile", "args": ["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/plain_mp4_no_moof.m4a", "clean_f5_plain.m4a", true]}
+{"fn": "cleanAndRemuxFile", "args": ["", "err.m4a", true]}
+{"fn": "cleanAndRemuxFile", "args": ["missing_file_999.m4a", "err.m4a", true]}
+{"fn": "cleanAndRemuxFile", "args": ["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/plain_mp4_no_moof.m4a", "", true]}
+{"fn": "cleanAndRemuxFile", "args": ["D:/gemini program/WristAm/rust/song-decrypt-rs/fixtures/plain_mp4_no_moof.m4a", ".", true]}

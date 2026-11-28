@@ -1,14 +1,13 @@
 package com.applemusic.android.apple
 
 import com.applemusic.android.cenc.CencDecryptor
+import com.applemusic.android.decrypt.NativeSongDecryptor
 import com.applemusic.android.drm.KeyFetcher
 import com.applemusic.android.drm.MediaDrmKeyFetcher
 import com.applemusic.android.drm.WvdKeyFetcher
 import com.applemusic.android.hls.HlsByteRange
 import com.applemusic.android.hls.HlsMediaInfo
 import com.applemusic.android.hls.HlsParser
-import com.applemusic.android.mp4.Mp4Cleaner
-import com.applemusic.android.mp4.Mp4Remuxer
 import com.applemusic.android.net.Http
 import com.applemusic.android.util.ByteOps
 import com.applemusic.android.util.Logx
@@ -124,40 +123,42 @@ object AppleDownloader {
             }
 
             checkNotInterrupted()
-            // ⑤ 解密
+            // ⑤~⑥ 解密 + 清 DRM 残留 + 重封装成普通 MP4 + ftyp 归一化 + 原子落盘
+            // 优先走 rust-anything 生成的 Rust JNI 原生链路（libsong_decrypt_rs.so），异常/不兼容时自动回落 Kotlin
             report(Stage.DECRYPTING, 82, "解密音频数据")
             val probeBefore = probeFirstSample(data)
-            val stats = CencDecryptor.decryptWholeFile(key, data)
-            val probeAfter = probeFirstSample(data)
-            Logx.i(TAG, "解密完成: fragments=${stats.fragments} samples=${stats.samples} bytes=${stats.bytes}")
+            val encTmpPath = "$outPath.enc.part"
+            val decRes = try {
+                writeTempBytes(encTmpPath, data)
+                report(Stage.WRITING, 88, "解密并封装音频")
+                NativeSongDecryptor.decryptSongFile(
+                    keyHex = res.keyHex,
+                    inputPath = encTmpPath,
+                    outputPath = outPath,
+                    workers = 4,
+                    remux = true
+                )
+            } finally {
+                try {
+                    File(encTmpPath).delete()
+                } catch (_: Throwable) {
+                }
+            }
+            Logx.i(
+                TAG,
+                "解密封装完成(${decRes.engine}): fragments=${decRes.fragments} samples=${decRes.samples} " +
+                    "decBytes=${decRes.decryptedBytes} outBytes=${decRes.outputBytes} remux=${decRes.remuxed}"
+            )
             Logx.i(TAG, "解密前首个样本: $probeBefore")
-            Logx.i(TAG, "解密后首个样本: $probeAfter")
-            if (stats.samples == 0) {
-                throw RuntimeException("没有解出任何音频数据（格式可能变了）")
-            }
-
-            checkNotInterrupted()
-            // ⑥ 写文件：清 DRM 残留 → 重封装成普通 MP4 → ftyp 归一化 → 原子落盘
-            report(Stage.WRITING, 88, "优化音频格式")
-            val cleaned = Mp4Cleaner.stripDrmHeaders(data)
-            report(Stage.WRITING, 93, "封装音频流")
-            val remuxed = Mp4Remuxer.remux(cleaned)
-            val final = remuxed ?: cleaned
-            if (remuxed == null) {
-                Logx.w(TAG, "重封装未生效，保留清理后的 fMP4")
-            }
-            report(Stage.WRITING, 97, "写入本地缓存")
-            Mp4Cleaner.normalizeFtyp(final)
-            writeFileAtomic(outPath, final)
             report(Stage.WRITING, 100, "准备就绪")
 
             res.ok = true
             res.filePath = outPath
-            res.bytes = final.size
-            res.message = "frags=${stats.fragments} samples=${stats.samples} decBytes=${stats.bytes} " +
-                "key-source=$lastKeySource remux=${remuxed != null}"
+            res.bytes = decRes.outputBytes
+            res.message = "frags=${decRes.fragments} samples=${decRes.samples} decBytes=${decRes.decryptedBytes} " +
+                "key-source=$lastKeySource remux=${decRes.remuxed} engine=${decRes.engine}"
             report(Stage.DONE, 100, "完成")
-            Logx.i(TAG, "已写出 $outPath (${final.size} bytes, remux=${remuxed != null})")
+            Logx.i(TAG, "已写出 $outPath (${decRes.outputBytes} bytes, remux=${decRes.remuxed}, engine=${decRes.engine})")
         } catch (e: Throwable) {
             val msg = e.message ?: e.toString()
             res.ok = false
@@ -173,8 +174,21 @@ object AppleDownloader {
                 File("$outPath.part").delete()
             } catch (_: Throwable) {
             }
+            try {
+                File("$outPath.enc.part").delete()
+            } catch (_: Throwable) {
+            }
         }
         return res
+    }
+
+    private fun writeTempBytes(path: String, data: ByteArray) {
+        val f = File(path)
+        f.parentFile?.mkdirs()
+        RandomAccessFile(f, "rw").use { raf ->
+            raf.setLength(0)
+            raf.write(data)
+        }
     }
 
     private fun checkNotInterrupted() {
@@ -455,36 +469,5 @@ object AppleDownloader {
             throw IOException("音频下载不完整：expected=$totalLen, actual=${done.get()}")
         }
         return buf
-    }
-
-    /**
-     * 原子写入：先写 `<path>.part` 并 fsync，再直接 renameTo 原子替换目标路径（绝不先 delete 目标）。
-     */
-    private fun writeFileAtomic(path: String, data: ByteArray) {
-        val target = File(path)
-        target.parentFile?.mkdirs()
-        val tmp = File("$path.part")
-        RandomAccessFile(tmp, "rw").use { raf ->
-            raf.setLength(0)
-            raf.write(data)
-            try {
-                raf.fd.sync()
-            } catch (_: Throwable) {
-            }
-        }
-        if (!tmp.renameTo(target)) {
-            // 跨卷/极端情况退回复制，但失败时绝不留下半截目标文件
-            try {
-                tmp.copyTo(target, overwrite = true)
-            } catch (t: Throwable) {
-                try {
-                    target.delete()
-                } catch (_: Throwable) {
-                }
-                throw t
-            } finally {
-                tmp.delete()
-            }
-        }
     }
 }
