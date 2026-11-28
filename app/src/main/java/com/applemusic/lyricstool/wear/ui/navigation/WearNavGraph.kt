@@ -5,11 +5,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -44,6 +46,7 @@ import com.applemusic.lyricstool.wear.ui.screens.SearchScreen
 import com.applemusic.lyricstool.wear.ui.screens.SleepTimerScreen
 import com.applemusic.lyricstool.wear.ui.theme.HorologistArtworkBackground
 import com.applemusic.lyricstool.wear.ui.theme.HorologistColors
+import com.applemusic.lyricstool.wear.ui.theme.prefetchDynamicColorScheme
 import com.applemusic.lyricstool.wear.ui.theme.rememberDynamicColorScheme
 import com.applemusic.lyricstool.wear.viewmodel.AlbumDetailViewModel
 import com.applemusic.lyricstool.wear.viewmodel.AlbumDetailViewModelFactory
@@ -61,6 +64,7 @@ import com.applemusic.lyricstool.wear.viewmodel.RadioViewModel
 import com.applemusic.lyricstool.wear.viewmodel.SearchViewModel
 import com.applemusic.lyricstool.wear.viewmodel.WearViewModelFactory
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
@@ -90,6 +94,12 @@ fun WearAppRoot(
 
     val artworkUrl by appViewModel.currentArtworkUrl.collectAsStateWithLifecycle()
     val dynamicColorScheme = rememberDynamicColorScheme(artworkUrl)
+    val context = LocalContext.current
+    LaunchedEffect(appViewModel, context) {
+        appViewModel.upcomingArtworkUrl.collectLatest { upcomingUrl ->
+            prefetchDynamicColorScheme(context, upcomingUrl)
+        }
+    }
 
     val navController = rememberSwipeDismissableNavController()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })

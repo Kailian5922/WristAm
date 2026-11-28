@@ -1,5 +1,7 @@
 package com.applemusic.lyricstool.wear.ui.theme
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
@@ -15,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
 import androidx.wear.compose.material3.ColorScheme
 import coil.imageLoader
@@ -23,59 +26,88 @@ import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val dynamicColorCache = LruCache<String, ColorScheme>(24)
+private val dynamicColorCache = LruCache<String, ColorScheme>(32)
+
+private fun getCachedColorScheme(artworkUrl: String?): ColorScheme? {
+    val key = artworkUrl?.takeIf(String::isNotBlank) ?: return null
+    return synchronized(dynamicColorCache) { dynamicColorCache.get(key) }
+}
+
+/** 预提取并缓存歌曲封面动态色板，切歌时可直接零等待平滑过渡。 */
+suspend fun prefetchDynamicColorScheme(context: Context, artworkUrl: String?) {
+    if (artworkUrl.isNullOrBlank()) return
+    if (getCachedColorScheme(artworkUrl) != null) return
+    extractDynamicColorScheme(context.applicationContext, artworkUrl)
+}
+
+private suspend fun extractDynamicColorScheme(context: Context, artworkUrl: String): ColorScheme? {
+    return try {
+        val drawable = withContext(Dispatchers.IO) {
+            val request = ImageRequest.Builder(context)
+                .data(artworkUrl)
+                .size(48, 48)
+                .allowHardware(false)
+                .build()
+            (context.imageLoader.execute(request) as? SuccessResult)?.drawable
+        } ?: return null
+
+        var ownedBitmap: Bitmap? = null
+        val bitmap = try {
+            when (drawable) {
+                is BitmapDrawable -> drawable.bitmap?.takeIf { !it.isRecycled && it.config != Bitmap.Config.HARDWARE }
+                else -> null
+            } ?: drawable.toBitmap(width = 48, height = 48, config = Bitmap.Config.ARGB_8888).also {
+                ownedBitmap = it
+            }
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        try {
+            if (bitmap.isRecycled) return null
+            val extracted = withContext(Dispatchers.Default) {
+                buildSchemeFromBitmap(bitmap)
+            }
+            synchronized(dynamicColorCache) { dynamicColorCache.put(artworkUrl, extracted) }
+            extracted
+        } finally {
+            ownedBitmap?.let { if (!it.isRecycled) it.recycle() }
+        }
+    } catch (_: Throwable) {
+        null
+    }
+}
 
 /**
  * 从歌曲封面提取动态 Material 3 强调色方案：
- * - 命中 LRU 缓存时同步初始化，杜绝切歌闪变；
+ * - 命中 LRU 缓存时同步切换目标色，切歌零延迟；
+ * - 未命中缓存时保持上一首主题色直到新封面提取完成，彻底杜绝切歌瞬间闪回默认紫色；
  * - 48x48 低分辨率 Coil 解码（IO 线程）+ Palette 聚类（Default 线程）；
  * - 切歌配色平滑过渡动画。
  */
 @Composable
 fun rememberDynamicColorScheme(artworkUrl: String?): ColorScheme {
     val context = LocalContext.current
-    var targetScheme by remember(artworkUrl) {
-        val cached = artworkUrl?.takeIf(String::isNotBlank)?.let {
-            synchronized(dynamicColorCache) { dynamicColorCache.get(it) }
-        }
-        mutableStateOf(cached ?: HorologistColors)
-    }
+    val cachedForCurrent = remember(artworkUrl) { getCachedColorScheme(artworkUrl) }
+    var extractedScheme by remember { mutableStateOf(cachedForCurrent ?: HorologistColors) }
 
     LaunchedEffect(artworkUrl) {
         if (artworkUrl.isNullOrBlank()) {
-            targetScheme = HorologistColors
+            extractedScheme = HorologistColors
             return@LaunchedEffect
         }
-        val existing = synchronized(dynamicColorCache) { dynamicColorCache.get(artworkUrl) }
+        val existing = getCachedColorScheme(artworkUrl)
         if (existing != null) {
-            targetScheme = existing
+            extractedScheme = existing
             return@LaunchedEffect
         }
-        val extracted = try {
-            val bitmap = withContext(Dispatchers.IO) {
-                val request = ImageRequest.Builder(context)
-                    .data(artworkUrl)
-                    .size(48, 48)
-                    .allowHardware(false)
-                    .build()
-                val drawable = (context.imageLoader.execute(request) as? SuccessResult)?.drawable
-                (drawable as? BitmapDrawable)?.bitmap
-            }
-            if (bitmap != null && !bitmap.isRecycled) {
-                withContext(Dispatchers.Default) {
-                    buildSchemeFromBitmap(bitmap)
-                }
-            } else {
-                null
-            }
-        } catch (_: Throwable) {
-            null
-        }
+        val extracted = extractDynamicColorScheme(context.applicationContext, artworkUrl)
         if (extracted != null) {
-            synchronized(dynamicColorCache) { dynamicColorCache.put(artworkUrl, extracted) }
-            targetScheme = extracted
+            extractedScheme = extracted
         }
     }
+
+    val targetScheme = cachedForCurrent ?: extractedScheme
 
     val spec = remember { tween<Color>(durationMillis = 360, easing = FastOutSlowInEasing) }
     val primary by animateColorAsState(targetScheme.primary, spec, label = "dynPrimary")
@@ -101,15 +133,21 @@ fun rememberDynamicColorScheme(artworkUrl: String?): ColorScheme {
     }
 }
 
-private fun buildSchemeFromBitmap(bitmap: android.graphics.Bitmap): ColorScheme {
+private fun buildSchemeFromBitmap(bitmap: Bitmap): ColorScheme {
     val palette = Palette.from(bitmap).clearFilters().generate()
     val accentSwatch = palette.vibrantSwatch
         ?: palette.dominantSwatch
         ?: palette.lightVibrantSwatch
         ?: palette.darkVibrantSwatch
+        ?: palette.mutedSwatch
+        ?: palette.lightMutedSwatch
+        ?: palette.darkMutedSwatch
+        ?: palette.swatches.maxByOrNull { it.population }
     val baseSwatch = palette.darkMutedSwatch
         ?: palette.mutedSwatch
         ?: palette.darkVibrantSwatch
+        ?: palette.dominantSwatch
+        ?: accentSwatch
 
     val accentArgb = accentSwatch?.rgb ?: 0xFFD0BCFF.toInt()
     val baseArgb = baseSwatch?.rgb ?: 0xFF2A2831.toInt()

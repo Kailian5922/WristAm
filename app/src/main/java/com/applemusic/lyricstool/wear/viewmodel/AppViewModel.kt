@@ -2,6 +2,8 @@ package com.applemusic.lyricstool.wear.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.applemusic.android.apple.MusicRepository
+import com.applemusic.android.player.PlaybackEngine
 import com.applemusic.lyricstool.wear.data.AuthRepository
 import com.applemusic.lyricstool.wear.data.AuthState
 import com.applemusic.lyricstool.wear.data.DownloadEvent
@@ -44,10 +46,39 @@ class AppViewModel(
 
     val authState: StateFlow<AuthState> = authRepository.state
 
+    private fun resolveArtworkUrl(snap: PlaybackEngine.Snapshot): String? =
+        snap.currentSong?.coverUrl?.takeIf(String::isNotBlank)
+            ?: snap.targetSong?.coverUrl?.takeIf(String::isNotBlank)
+
+    private fun resolveUpcomingArtworkUrl(snap: PlaybackEngine.Snapshot): String? {
+        val current = resolveArtworkUrl(snap)
+        val targetCover = snap.targetSong?.coverUrl?.takeIf(String::isNotBlank)
+        if (targetCover != null && targetCover != current) return targetCover
+        val cursor = if (snap.playingIndex in snap.queue.indices) snap.playingIndex else snap.queueIndex
+        val nextUri = snap.queue.getOrNull(cursor + 1) ?: return null
+        if (!MusicRepository.isInitialized()) return null
+        val nextCover = MusicRepository.findSong(nextUri)?.coverUrl?.takeIf(String::isNotBlank)
+        return nextCover?.takeIf { it != current }
+    }
+
     val currentArtworkUrl: StateFlow<String?> = playbackRepository.stateFlow
-        .map { snap -> (snap.currentSong ?: snap.targetSong)?.coverUrl?.ifBlank { null } }
+        .map(::resolveArtworkUrl)
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = resolveArtworkUrl(playbackRepository.stateFlow.value)
+        )
+
+    /** 正在准备的新歌或队列下一首的封面 URL，供动态配色提前预热缓存。 */
+    val upcomingArtworkUrl: StateFlow<String?> = playbackRepository.stateFlow
+        .map(::resolveUpcomingArtworkUrl)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = resolveUpcomingArtworkUrl(playbackRepository.stateFlow.value)
+        )
 
     private val _toastEvents = MutableSharedFlow<ToastMessage>(extraBufferCapacity = 16)
     val toastEvents: SharedFlow<ToastMessage> = _toastEvents.asSharedFlow()
