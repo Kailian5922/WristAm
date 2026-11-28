@@ -137,8 +137,11 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 进度值仅在绘制 lambda（progressProvider）中被读取，避免 PlayerScreen 高频重组
-    val progressState = remember { mutableFloatStateOf(0f) }
+    // 绘制期实时插值锚点：每 500ms 与 ExoPlayer 对齐一次，波浪 60fps 绘制期间进度头顺滑推进、零重组
+    val progressAnchorPosMs = remember { mutableLongStateOf(0L) }
+    val progressAnchorElapsedMs = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val progressDurationMs = remember { mutableLongStateOf(0L) }
+    val progressIsLive = remember { mutableStateOf(false) }
 
     LaunchedEffect(
         state.isPlaying,
@@ -148,17 +151,38 @@ fun PlayerScreen(
         isVisible,
         isAppResumed
     ) {
-        fun computeProgress(): Float {
+        fun syncAnchor() {
             val dur = viewModel.durationMs().takeIf { it > 0L } ?: state.durationMs
-            if (dur <= 0L) return 0f
-            return (viewModel.positionMs().toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            val pos = viewModel.positionMs().coerceAtLeast(0L)
+            progressDurationMs.longValue = dur
+            progressAnchorPosMs.longValue = pos
+            progressAnchorElapsedMs.longValue = SystemClock.elapsedRealtime()
         }
-        progressState.floatValue = computeProgress()
-        if (!isAppResumed || !isVisible || !state.isPlaying) return@LaunchedEffect
+        val live = isAppResumed && isVisible && state.isPlaying
+        progressIsLive.value = live
+        syncAnchor()
+        if (!live) return@LaunchedEffect
 
         while (true) {
             delay(500L)
-            progressState.floatValue = computeProgress()
+            syncAnchor()
+        }
+    }
+
+    val liveProgressProvider = remember {
+        {
+            val dur = progressDurationMs.longValue
+            if (dur <= 0L) {
+                0f
+            } else {
+                val basePos = progressAnchorPosMs.longValue
+                val elapsed = if (progressIsLive.value) {
+                    (SystemClock.elapsedRealtime() - progressAnchorElapsedMs.longValue).coerceIn(0L, 1500L)
+                } else {
+                    0L
+                }
+                ((basePos + elapsed).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            }
         }
     }
 
@@ -295,7 +319,8 @@ fun PlayerScreen(
                         HorologistPlayPauseProgressButton(
                             isPlaying = state.isPlaying,
                             isPreparing = state.isPreparing,
-                            progressProvider = { progressState.floatValue },
+                            progressProvider = liveProgressProvider,
+                            isVisible = isVisible && isAppResumed,
                             onToggle = viewModel::togglePlayPause,
                             onLongClick = onOpenSleepTimer,
                             onLongClickLabel = "定时播放"
