@@ -8,6 +8,7 @@ import com.applemusic.android.util.Logx
 import com.applemusic.lyricstool.data.AppleLyricsClient
 import com.applemusic.lyricstool.wear.EncryptedTokenStore
 import com.applemusic.lyricstool.wear.WearRadioPlayback
+import com.applemusic.lyricstool.wear.ui.theme.clearDynamicColorCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -156,6 +157,7 @@ class AuthRepository(
         }
         lyricsClient.logout()
         tokenStore.clear()
+        clearDynamicColorCache(appContext)
         _state.value = AuthState(signedIn = false, transferError = null, storefront = "cn")
     }
 
