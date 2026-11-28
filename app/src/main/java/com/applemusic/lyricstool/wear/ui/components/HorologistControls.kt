@@ -2,14 +2,10 @@ package com.applemusic.lyricstool.wear.ui.components
 
 import android.graphics.Matrix
 import android.graphics.Path as AndroidPath
+import android.os.SystemClock
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -19,8 +15,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material.icons.materialPath
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -404,8 +403,8 @@ private fun buildCircularWavePath(
 ) {
     path.reset()
     if (sweepAngleRad <= 0.001f || baseRadius <= 0f) return
-    // 每步约 2°，在 76dp 手表圆环上像素步长 < 2.5px，视觉完全平滑
-    val steps = max(4, ceil(sweepAngleRad / 0.035f).toInt())
+    // 每步约 4.3°（整圆约 84 顶点），在 76dp 手表圆环上依然丝滑且将 Skia 路径细分开销减半
+    val steps = max(4, ceil(sweepAngleRad / 0.075f).toInt())
     val invSteps = 1f / steps.toFloat()
     for (i in 0..steps) {
         val angle = startAngleRad + sweepAngleRad * (i * invSteps)
@@ -449,38 +448,37 @@ fun HorologistWavyProgressIndicator(
     val maxWaveAmplitudePx = remember(density) { with(density) { 1.65.dp.toPx() } }
     val gapSizePx = remember(density) { with(density) { 4.dp.toPx() } }
 
-    // 仅在界面可见且处于播放/缓冲态时启动流动波浪，暂停/切页/息屏彻底零唤醒
+    // 仅在界面可见且处于播放/缓冲态时以节能帧率驱动流动波浪（~20fps，较 60fps 降低 ~67% UI/GPU 唤醒），
+    // 暂停、切页、拖拽滑动、息屏或切后台时彻底零唤醒，不与蓝牙音频解码争抢手表 CPU/GPU。
     val animateIndeterminate = isVisible && isPreparing
     val animateDeterminateWave = isVisible && !isPreparing && isPlaying
 
-    val indeterminateCycle: State<Float>? = if (animateIndeterminate) {
-        val transition = rememberInfiniteTransition(label = "ExpressiveBuffering")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 2f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2800, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "IndeterminateCycle"
-        )
-    } else {
-        null
+    val indeterminateCycleState = remember { mutableFloatStateOf(0f) }
+    val determinateWavePhaseState = remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(animateIndeterminate) {
+        if (!animateIndeterminate) return@LaunchedEffect
+        var lastMs = SystemClock.uptimeMillis()
+        while (true) {
+            delay(42L)
+            val nowMs = SystemClock.uptimeMillis()
+            val dt = (nowMs - lastMs).coerceIn(0L, 250L)
+            lastMs = nowMs
+            indeterminateCycleState.floatValue = (indeterminateCycleState.floatValue + (dt / 1400f)) % 2f
+        }
     }
 
-    val determinateWavePhase: State<Float>? = if (animateDeterminateWave) {
-        val transition = rememberInfiniteTransition(label = "ExpressiveWaveFlow")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = TWO_PI_F,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "WavePhase"
-        )
-    } else {
-        null
+    LaunchedEffect(animateDeterminateWave) {
+        if (!animateDeterminateWave) return@LaunchedEffect
+        var lastMs = SystemClock.uptimeMillis()
+        while (true) {
+            delay(50L)
+            val nowMs = SystemClock.uptimeMillis()
+            val dt = (nowMs - lastMs).coerceIn(0L, 250L)
+            lastMs = nowMs
+            determinateWavePhaseState.floatValue =
+                (determinateWavePhaseState.floatValue + (dt / 950f) * TWO_PI_F) % TWO_PI_F
+        }
     }
 
     val indicatorPath = remember { Path() }
@@ -503,7 +501,7 @@ fun HorologistWavyProgressIndicator(
                     val ampFrac = waveAmplitudeFraction.value.coerceIn(0f, 1f)
 
                     if (isPreparing) {
-                        val cycle = indeterminateCycle?.value ?: 0f
+                        val cycle = if (animateIndeterminate) indeterminateCycleState.floatValue else 0f
                         val step = floor(cycle).toInt()
                         val frac = cycle - step
                         val stepBaseDeg = step * 180f
@@ -606,10 +604,10 @@ fun HorologistWavyProgressIndicator(
                             style = stroke
                         )
                     } else {
-                        val phase = if (determinateWavePhase != null) {
-                            determinateWavePhase.value.also { lastWavePhase[0] = it }
+                        val phase = if (animateDeterminateWave) {
+                            determinateWavePhaseState.floatValue.also { lastWavePhase[0] = it }
                         } else {
-                            // 暂停收平过渡期间冻结在当前相位，避免相位跳变
+                            // 暂停/离屏期间冻结在当前相位，避免相位跳变
                             lastWavePhase[0]
                         }
                         buildCircularWavePath(

@@ -18,7 +18,12 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -54,7 +59,8 @@ object PlaybackEngine {
     private const val QUEUE_LOW_WATER = 4
     private const val PLAYBACK_PREFERENCES = "playback_state"
     private const val PLAYBACK_STATE_KEY = "queue_snapshot"
-    private const val PERSIST_INTERVAL_MS = 5_000L
+    private const val PERSIST_INTERVAL_MS = 15_000L
+    private const val PREFETCH_DELAY_MS = 3_500L
     private const val MAX_PERSISTED_WINDOW = 60
 
     data class Snapshot(
@@ -82,7 +88,13 @@ object PlaybackEngine {
         Thread(r, "audio-prepare").apply { isDaemon = true }
     }
     private val maintenanceExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "playback-maint").apply { isDaemon = true }
+        Thread({
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            } catch (_: Throwable) {
+            }
+            r.run()
+        }, "playback-maint").apply { isDaemon = true }
     }
 
     @Volatile
@@ -253,7 +265,42 @@ object PlaybackEngine {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        val builder = ExoPlayer.Builder(appCtx)
+        // Wear OS 抗卡顿音频管线：
+        // 1) 启用 MediaCodec 异步缓冲队列，防止跨进程 AAC 解码阻塞回放线程；
+        // 2) 将 AudioTrack PCM 缓冲从默认 250ms 扩至 1000ms~1500ms（约 176KB，暂停/seek 仍即时刷新），
+        //    彻底吸收手表切应用、滑列表、系统调度抖动与蓝牙 A2DP 突发延迟引起的声音卡顿。
+        val renderersFactory = object : DefaultRenderersFactory(appCtx) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                val bufferSizeProvider = DefaultAudioTrackBufferSizeProvider.Builder()
+                    .setMinPcmBufferDurationUs(1_000_000)
+                    .setMaxPcmBufferDurationUs(1_500_000)
+                    .setPcmBufferMultiplicationFactor(8)
+                    .build()
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioTrackBufferSizeProvider(bufferSizeProvider)
+                    .build()
+            }
+        }
+            .forceEnableMediaCodecAsynchronousQueueing()
+            .setEnableDecoderFallback(true)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 30_000,
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000
+            )
+            .build()
+
+        val builder = ExoPlayer.Builder(appCtx, renderersFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -935,7 +982,13 @@ object PlaybackEngine {
                         preparingNote = ""
                         persistQueueState()
                         dispatchStateChanged()
-                        prefetchNextSongInQueue(wantIndex)
+                        // 延迟预加载下一首，避开起播瞬间音频解码、歌词加载与主题取色的 CPU/IO 高峰
+                        val genForPrefetch = currentGen
+                        main.postDelayed({
+                            if (playGeneration.get() == genForPrefetch) {
+                                prefetchNextSongInQueue(wantIndex)
+                            }
+                        }, PREFETCH_DELAY_MS)
                     } catch (t: Throwable) {
                         Logx.e(TAG, "启动播放失败：${t.message}", t)
                         failPlayback(wantIndex, "启动播放失败：${t.message}")

@@ -57,9 +57,23 @@ object AppleDownloader {
 
     private val auxThreadSeq = AtomicInteger(0)
 
-    /** 轻量后台并行池：用于并发拉取 getPlayAssets 与 Widevine license 交换。 */
+    private fun lowerBackgroundThreadPriority() {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        } catch (_: Throwable) {
+            try {
+                Thread.currentThread().priority = Thread.MIN_PRIORITY
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /** 轻量后台并行池：用于并发拉取 getPlayAssets 与 Widevine license 交换（始终后台优先级，不抢占音频解码）。 */
     private val pipelineExecutor = Executors.newCachedThreadPool { runnable ->
-        Thread(runnable, "am-pipe-${auxThreadSeq.incrementAndGet()}").apply { isDaemon = true }
+        Thread({
+            lowerBackgroundThreadPriority()
+            runnable.run()
+        }, "am-pipe-${auxThreadSeq.incrementAndGet()}").apply { isDaemon = true }
     }
 
     @Volatile
@@ -250,13 +264,15 @@ object AppleDownloader {
 
                 checkNotInterrupted()
                 // ⑤~⑥ Rust JNI 原地并行解密 + 清 DRM 残留 + 重封装成普通 MP4 + ftyp 归一化 + 原子落盘
+                // 限制 2 线程解密并维持后台优先级，为手表 4 核 SoC 留出音频解码与 UI 余量，避免播放期间预载/下载导致声音卡顿
                 report(Stage.DECRYPTING, 84, "解密音频数据")
                 report(Stage.WRITING, 88, "解密并封装音频")
+                lowerBackgroundThreadPriority()
                 NativeSongDecryptor.decryptSongFile(
                     keyHex = res.keyHex,
                     inputPath = encTmpPath,
                     outputPath = outPath,
-                    workers = 4,
+                    workers = 2,
                     remux = true
                 )
             } finally {
@@ -523,12 +539,18 @@ object AppleDownloader {
                 onProgress(minOf(1f, d.toFloat() / totalLen))
             }
 
-            val workers = minOf(parallelChunks, segs.size)
+            val effectiveParallel = if (com.applemusic.android.player.PlaybackEngine.isPlaying()) {
+                minOf(parallelChunks, 2)
+            } else {
+                parallelChunks
+            }
+            val workers = minOf(effectiveParallel, segs.size)
             val threads = ArrayList<Thread>(workers)
             val errors = Collections.synchronizedList(ArrayList<Throwable>())
 
             for (w in 0 until workers) {
                 val t = Thread({
+                    lowerBackgroundThreadPriority()
                     while (!failed.get() && !abortFlag.get() && !Thread.currentThread().isInterrupted && !fullFileReady.get()) {
                         val i = counter.getAndIncrement()
                         if (i >= segs.size) return@Thread

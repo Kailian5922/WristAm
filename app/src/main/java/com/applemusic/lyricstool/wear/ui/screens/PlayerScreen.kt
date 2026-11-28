@@ -363,6 +363,7 @@ fun PlayerScreen(
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         val song = state.currentSong
+                        val marqueeIterations = if (isVisible && isAppResumed && !isAmbient) Int.MAX_VALUE else 0
                         Text(
                             text = song?.title ?: "未在播放",
                             style = MaterialTheme.typography.titleMedium.copy(
@@ -374,7 +375,7 @@ fun PlayerScreen(
                             textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp)
+                                .basicMarquee(iterations = marqueeIterations, velocity = 28.dp)
                         )
                         val artist = song?.artist
                         if (!artist.isNullOrBlank()) {
@@ -391,7 +392,7 @@ fun PlayerScreen(
                                         onOpenArtist(artist, song.id, state.resolvedCatalogId)
                                     }
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
-                                    .basicMarquee(iterations = Int.MAX_VALUE, velocity = 24.dp)
+                                    .basicMarquee(iterations = marqueeIterations, velocity = 24.dp)
                             )
                         } else {
                             Text(
@@ -403,7 +404,7 @@ fun PlayerScreen(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .basicMarquee(iterations = Int.MAX_VALUE, velocity = 24.dp)
+                                    .basicMarquee(iterations = marqueeIterations, velocity = 24.dp)
                             )
                         }
                     }

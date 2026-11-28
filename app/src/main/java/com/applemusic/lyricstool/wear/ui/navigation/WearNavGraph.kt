@@ -21,7 +21,6 @@ import androidx.wear.compose.foundation.AmbientMode
 import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
-import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.HorizontalPagerScaffold
@@ -183,10 +182,14 @@ fun WearAppRoot(
                             }
                         }
                         val isPlayerVisible by remember {
-                            derivedStateOf { isMainRoute && pagerState.currentPage == 0 }
+                            derivedStateOf {
+                                isMainRoute && pagerState.currentPage == 0 && !pagerState.isScrollInProgress
+                            }
                         }
                         val isLyricsVisible by remember {
-                            derivedStateOf { isMainRoute && (pagerState.currentPage == 1 || pagerState.targetPage == 1) }
+                            derivedStateOf {
+                                isMainRoute && pagerState.currentPage == 1 && !pagerState.isScrollInProgress
+                            }
                         }
 
                         WearDestinationContainer(artworkUrlFlow = appViewModel.currentArtworkUrl) {
@@ -206,40 +209,35 @@ fun WearAppRoot(
                                         state = pagerState
                                     )
                                 ) { page ->
-                                    AnimatedPage(
-                                        pageIndex = page,
-                                        pagerState = pagerState
-                                    ) {
-                                        when (page) {
-                                            0 -> PlayerScreen(
-                                                viewModel = playerViewModel,
-                                                isVisible = isPlayerVisible,
-                                                onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
-                                                onOpenArtist = openArtistFlow,
-                                                onOpenSleepTimer = {
-                                                    navController.navigate(WearRoutes.SLEEP_TIMER) {
-                                                        launchSingleTop = true
-                                                    }
-                                                },
-                                                onToast = appViewModel::showToast
-                                            )
-                                            1 -> LyricsScreen(
-                                                viewModel = lyricsViewModel,
-                                                isVisible = isLyricsVisible
-                                            )
-                                            2 -> BrowseMenuScreen(
-                                                viewModel = browseViewModel,
-                                                onOpenRadio = { navController.navigate(WearRoutes.RADIO) },
-                                                onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
-                                                onOpenLibrarySongs = { navController.navigate(WearRoutes.LIBRARY_SONGS) },
-                                                onOpenPlaylists = { navController.navigate(WearRoutes.PLAYLISTS) },
-                                                onOpenSearch = { navController.navigate(WearRoutes.SEARCH) },
-                                                onOpenDownloads = { navController.navigate(WearRoutes.DOWNLOADS) },
-                                                onClearCache = appViewModel::clearTemporaryCache,
-                                                onSignOut = appViewModel::signOut,
-                                                onToast = appViewModel::showToast
-                                            )
-                                        }
+                                    when (page) {
+                                        0 -> PlayerScreen(
+                                            viewModel = playerViewModel,
+                                            isVisible = isPlayerVisible,
+                                            onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
+                                            onOpenArtist = openArtistFlow,
+                                            onOpenSleepTimer = {
+                                                navController.navigate(WearRoutes.SLEEP_TIMER) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onToast = appViewModel::showToast
+                                        )
+                                        1 -> LyricsScreen(
+                                            viewModel = lyricsViewModel,
+                                            isVisible = isLyricsVisible
+                                        )
+                                        2 -> BrowseMenuScreen(
+                                            viewModel = browseViewModel,
+                                            onOpenRadio = { navController.navigate(WearRoutes.RADIO) },
+                                            onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
+                                            onOpenLibrarySongs = { navController.navigate(WearRoutes.LIBRARY_SONGS) },
+                                            onOpenPlaylists = { navController.navigate(WearRoutes.PLAYLISTS) },
+                                            onOpenSearch = { navController.navigate(WearRoutes.SEARCH) },
+                                            onOpenDownloads = { navController.navigate(WearRoutes.DOWNLOADS) },
+                                            onClearCache = appViewModel::clearTemporaryCache,
+                                            onSignOut = appViewModel::signOut,
+                                            onToast = appViewModel::showToast
+                                        )
                                     }
                                 }
                             }

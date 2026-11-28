@@ -31,6 +31,10 @@ class SongDownloadWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        } catch (_: Throwable) {
+        }
         val songId = inputData.getString(KEY_SONG_ID).orEmpty().trim()
         if (songId.isEmpty()) return Result.failure()
 
