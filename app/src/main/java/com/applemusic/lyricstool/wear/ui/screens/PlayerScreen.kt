@@ -410,7 +410,9 @@ fun PlayerScreen(
                     }
                 }
 
-                // Middle Section (Prev / Flowing Wavy Play-Pause / Next)
+                // Middle Section (Prev / Horologist Interlocking 10-Petal Play-Pause / Next)
+                val middleContainerSize = if (configuration.isLargeScreen) 80.dp else 68.dp
+                val sideButtonSize = if (configuration.isLargeScreen) IconButtonDefaults.DefaultButtonSize else 48.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -420,14 +422,14 @@ fun PlayerScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilledTonalIconButton(
                             onClick = viewModel::prev,
                             shapes = IconButtonDefaults.animatedShapes(),
-                            modifier = Modifier.size(IconButtonDefaults.DefaultButtonSize),
+                            modifier = Modifier.size(sideButtonSize),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                 contentColor = MaterialTheme.colorScheme.onSurface
@@ -447,13 +449,16 @@ fun PlayerScreen(
                             isVisible = isVisible && isAppResumed && !isAmbient,
                             onToggle = viewModel::togglePlayPause,
                             onLongClick = onOpenSleepTimer,
-                            onLongClickLabel = "定时播放"
+                            onLongClickLabel = "定时播放",
+                            containerSize = middleContainerSize,
+                            buttonSize = middleContainerSize - 16.dp,
+                            strokeWidth = 4.dp
                         )
 
                         FilledIconButton(
                             onClick = viewModel::next,
                             shapes = IconButtonDefaults.animatedShapes(),
-                            modifier = Modifier.size(IconButtonDefaults.DefaultButtonSize),
+                            modifier = Modifier.size(sideButtonSize),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryDim,
                                 contentColor = MaterialTheme.colorScheme.onPrimary

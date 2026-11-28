@@ -4,9 +4,7 @@ import android.graphics.Matrix
 import android.graphics.Path as AndroidPath
 import android.os.SystemClock
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +17,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,12 +26,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -49,13 +52,11 @@ import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import kotlin.math.PI
-import kotlin.math.ceil
-import kotlin.math.cos
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * 官方 Google Horologist 专用矢量素材集合。
@@ -282,14 +283,18 @@ object HorologistShapes {
             centerY = 0f
         )
 
-    fun outerScallopPolygon(sizePx: Float, cornerRadiusPx: Float): RoundedPolygon =
-        RoundedPolygon.pillStar(
-            numVerticesPerRadius = 10,
-            width = sizePx / 2f,
-            height = sizePx / 2f,
-            innerRadiusRatio = 0.85f,
-            rounding = CornerRounding(cornerRadiusPx)
-        )
+    fun outerScallopPolygon(density: Density, size: Dp): RoundedPolygon {
+        with(density) {
+            val cornerRadius = 12.dp.toPx()
+            return RoundedPolygon.pillStar(
+                numVerticesPerRadius = 10,
+                width = size.toPx() / 2f,
+                height = size.toPx() / 2f,
+                innerRadiusRatio = 0.8f,
+                rounding = CornerRounding(cornerRadius)
+            )
+        }
+    }
 
     fun innerScallopPolygon(density: Density, size: Dp): RoundedPolygon {
         with(density) {
@@ -376,66 +381,28 @@ class MorphedScallopShape(
     }
 }
 
-private const val TWO_PI_F = (2.0 * PI).toFloat()
-private const val START_TOP_RAD = (-PI / 2.0).toFloat()
-private const val WAVY_CYCLE_COUNT = 12
-
-private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
-    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
-}
+private const val HOROLOGIST_PETAL_ROTATION_DURATION_MS = 3000f
+private const val HOROLOGIST_ONE_PETAL_TURN = 0.1f
 
 /**
- * 零堆分配极坐标波浪圆弧采样（严格复现 Material 3 Expressive CircularWavyProgressIndicator）：
- * - 12 周期无缝正弦波沿播放方向流动，与平顺圆轨形成鲜明质感对比；
- * - 复用单个 Compose [Path] 实例，60fps 绘制期零对象分配。
- */
-private fun buildCircularWavePath(
-    path: Path,
-    centerX: Float,
-    centerY: Float,
-    baseRadius: Float,
-    waveAmplitude: Float,
-    wavePhaseRad: Float,
-    startAngleRad: Float,
-    sweepAngleRad: Float,
-    closeLoop: Boolean
-) {
-    path.reset()
-    if (sweepAngleRad <= 0.001f || baseRadius <= 0f) return
-    // 每步约 4.3°（整圆约 84 顶点），在 76dp 手表圆环上依然丝滑且将 Skia 路径细分开销减半
-    val steps = max(4, ceil(sweepAngleRad / 0.075f).toInt())
-    val invSteps = 1f / steps.toFloat()
-    for (i in 0..steps) {
-        val angle = startAngleRad + sweepAngleRad * (i * invSteps)
-        val r = baseRadius + waveAmplitude * sin(WAVY_CYCLE_COUNT * angle - wavePhaseRad)
-        val x = centerX + r * cos(angle)
-        val y = centerY + r * sin(angle)
-        if (i == 0) {
-            path.moveTo(x, y)
-        } else {
-            path.lineTo(x, y)
-        }
-    }
-    if (closeLoop) {
-        path.close()
-    }
-}
-
-/**
- * Material 3 Expressive 流体波浪环形进度指示器（手表低功耗绘制期优化版）：
- * - 播放态：已播进度弧呈现持续流动的流体波浪（~1.1 波长/秒），未播轨道为平顺圆弧，两端留标准圆角间隙；
- * - 暂停态：弹性平滑收平为简洁圆环并停止波浪动画，零后台空转耗电；
- * - 缓冲态（[isPreparing]）：M3 Expressive 不确定波浪指示器，弧长在 48°~228° 间头尾呼吸伸缩、顺滑旋转并伴随波浪流动；
- * - 离屏或息屏（[isVisible] == false）自动冻结动画，保护 Wear OS 续航。
+ * 官方 Google Horologist 10 瓣花朵啮合旋转进度环（Wear OS 音频低耗优化版）：
+ * - 严格采用 Horologist `RotatingWavyProgressIndicator` + `PlayPauseButtonDefaults.outerScallopPolygon`
+ *   （`numVerticesPerRadius = 10`, `innerRadiusRatio = 0.8f`, `CornerRounding(12.dp)`）；
+ * - 播放态：已播高亮波浪与未播暗色波浪共享同一条 10 瓣外轮廓，与内圈 10 瓣按钮以 `-36° / 3s` 同轴逆时针严密啮合转动，
+ *   且通过弧长补偿使 0% 起点始终锁定在 12 点钟位置；
+ * - 暂停态：平滑变形收圆为正圆环，保留当前进度，零后台唤醒；
+ * - 缓冲态（[isPreparing]）：切换为简洁圆形不确定呼吸加载环；
+ * - 低耗优化：仅在 `shapeMorphProgress` 或尺寸变化时重建 `Morph.toPath` 与 `PathMeasure.setPath`，
+ *   稳态播放期间零贝塞尔重建、零堆分配、不与蓝牙音频解码争抢 CPU。
  */
 @Composable
 fun HorologistWavyProgressIndicator(
     progressProvider: () -> Float,
-    isPlaying: Boolean,
     isPreparing: Boolean,
     isVisible: Boolean,
-    waveAmplitudeFraction: State<Float>,
+    shapeMorphProgress: State<Float>,
+    rotationProgress: State<Float>,
+    containerSize: Dp,
     strokeWidth: Dp,
     indicatorColor: Color,
     trackColor: Color,
@@ -445,16 +412,19 @@ fun HorologistWavyProgressIndicator(
     val stroke = remember(density, strokeWidth) {
         Stroke(with(density) { strokeWidth.toPx() }, cap = StrokeCap.Round)
     }
-    val maxWaveAmplitudePx = remember(density) { with(density) { 1.65.dp.toPx() } }
-    val gapSizePx = remember(density) { with(density) { 4.dp.toPx() } }
 
-    // 仅在界面可见且处于播放/缓冲态时以节能帧率驱动流动波浪（~20fps，较 60fps 降低 ~67% UI/GPU 唤醒），
-    // 暂停、切页、拖拽滑动、息屏或切后台时彻底零唤醒，不与蓝牙音频解码争抢手表 CPU/GPU。
+    val outerMorph = remember(density, containerSize, strokeWidth) {
+        val outerHeightPx = with(density) { (containerSize - strokeWidth).toPx() }.coerceAtLeast(16f)
+        val circle = HorologistShapes.pillPolygon(outerHeightPx, outerHeightPx)
+        val scallop = with(HorologistShapes) {
+            outerScallopPolygon(density, containerSize).scaleToSize(outerHeightPx)
+        }
+        Morph(circle, scallop)
+    }
+
+    // 缓冲态低耗帧率驱动（~24fps），暂停/不可见时彻底停止
     val animateIndeterminate = isVisible && isPreparing
-    val animateDeterminateWave = isVisible && !isPreparing && isPlaying
-
     val indeterminateCycleState = remember { mutableFloatStateOf(0f) }
-    val determinateWavePhaseState = remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(animateIndeterminate) {
         if (!animateIndeterminate) return@LaunchedEffect
@@ -468,21 +438,24 @@ fun HorologistWavyProgressIndicator(
         }
     }
 
-    LaunchedEffect(animateDeterminateWave) {
-        if (!animateDeterminateWave) return@LaunchedEffect
-        var lastMs = SystemClock.uptimeMillis()
-        while (true) {
-            delay(50L)
-            val nowMs = SystemClock.uptimeMillis()
-            val dt = (nowMs - lastMs).coerceIn(0L, 250L)
-            lastMs = nowMs
-            determinateWavePhaseState.floatValue =
-                (determinateWavePhaseState.floatValue + (dt / 950f) * TWO_PI_F) % TWO_PI_F
+    val androidPath = remember { AndroidPath() }
+    val mutableCubic = remember { MutableCubic() }
+    val morphedComposePath = remember { Path() }
+    val pathMeasurer = remember { PathMeasure() }
+    val indicatorPath = remember { Path() }
+    val trackPath = remember { Path() }
+    val postPath = remember { Path() }
+    val preTrack = remember { Path() }
+
+    // 缓存已测量的形变路径：稳态播放（morph == 1f）期间零 toPath / setPath CPU 细分开销
+    val cachedState = remember(outerMorph) {
+        object {
+            var morph = Float.NaN
+            var width = Float.NaN
+            var height = Float.NaN
+            var length = 0f
         }
     }
-
-    val indicatorPath = remember { Path() }
-    val lastWavePhase = remember { floatArrayOf(0f) }
 
     Spacer(
         modifier = modifier
@@ -491,15 +464,13 @@ fun HorologistWavyProgressIndicator(
                 val centerX = size.width * 0.5f
                 val centerY = size.height * 0.5f
                 val halfStroke = stroke.width * 0.5f
-                val baseRadius = (size.minDimension * 0.5f - halfStroke - maxWaveAmplitudePx).coerceAtLeast(8f)
-                val arcTopLeft = Offset(centerX - baseRadius, centerY - baseRadius)
-                val arcSize = Size(baseRadius * 2f, baseRadius * 2f)
-                val gapRad = ((stroke.width + gapSizePx) / baseRadius).coerceIn(0.06f, 0.55f)
-                val gapDeg = Math.toDegrees(gapRad.toDouble()).toFloat()
+                val circleRadius = (size.minDimension * 0.5f - halfStroke).coerceAtLeast(8f)
+                val arcTopLeft = Offset(centerX - circleRadius, centerY - circleRadius)
+                val arcSize = Size(circleRadius * 2f, circleRadius * 2f)
+                val gapDeg = Math.toDegrees(((stroke.width * 2f) / circleRadius).toDouble()).toFloat()
+                    .coerceIn(6f, 26f)
 
                 onDrawBehind {
-                    val ampFrac = waveAmplitudeFraction.value.coerceIn(0f, 1f)
-
                     if (isPreparing) {
                         val cycle = if (animateIndeterminate) indeterminateCycleState.floatValue else 0f
                         val step = floor(cycle).toInt()
@@ -510,9 +481,8 @@ fun HorologistWavyProgressIndicator(
                         val tailEase = FastOutSlowInEasing.transform(((frac - 0.5f) * 2f).coerceIn(0f, 1f))
                         val tailDeg = -90f + baseRotDeg + stepBaseDeg + (tailEase * 180f)
                         val headDeg = -90f + baseRotDeg + stepBaseDeg + 48f + (headEase * 180f)
-                        val sweepDeg = (headDeg - tailDeg).coerceIn(36f, 260f)
+                        val sweepDeg = (headDeg - tailDeg).coerceIn(36f, 250f)
 
-                        // 未激活段：平滑圆弧轨道
                         val trackSweepDeg = (360f - sweepDeg - gapDeg * 2f).coerceAtLeast(0f)
                         if (trackSweepDeg > 1f) {
                             drawArc(
@@ -525,103 +495,110 @@ fun HorologistWavyProgressIndicator(
                                 style = stroke
                             )
                         }
-
-                        // 激活段：流动波浪弧（3 完整周期/2800ms，头尾无缝衔接）
-                        val wavePhase = (cycle * 0.5f) * (TWO_PI_F * 3f)
-                        lastWavePhase[0] = wavePhase % TWO_PI_F
-                        val effAmp = maxWaveAmplitudePx * ampFrac.coerceAtLeast(0.85f)
-                        buildCircularWavePath(
-                            path = indicatorPath,
-                            centerX = centerX,
-                            centerY = centerY,
-                            baseRadius = baseRadius,
-                            waveAmplitude = effAmp,
-                            wavePhaseRad = wavePhase,
-                            startAngleRad = Math.toRadians(tailDeg.toDouble()).toFloat(),
-                            sweepAngleRad = Math.toRadians(sweepDeg.toDouble()).toFloat(),
-                            closeLoop = false
+                        drawArc(
+                            color = indicatorColor,
+                            startAngle = tailDeg,
+                            sweepAngle = sweepDeg,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = stroke
                         )
-                        drawPath(path = indicatorPath, color = indicatorColor, style = stroke)
                         return@onDrawBehind
                     }
 
+                    val currentMorph = shapeMorphProgress.value.coerceIn(0f, 1f)
+                    if (cachedState.morph != currentMorph ||
+                        cachedState.width != size.width ||
+                        cachedState.height != size.height
+                    ) {
+                        outerMorph.toPath(currentMorph, androidPath, mutableCubic)
+                        morphedComposePath.reset()
+                        morphedComposePath.addPath(
+                            path = androidPath.asComposePath(),
+                            offset = Offset(centerX, centerY)
+                        )
+                        pathMeasurer.setPath(morphedComposePath, true)
+                        cachedState.morph = currentMorph
+                        cachedState.width = size.width
+                        cachedState.height = size.height
+                        cachedState.length = pathMeasurer.length
+                    }
+
+                    val length = cachedState.length
+                    if (length <= 1f) return@onDrawBehind
+
+                    val rot = rotationProgress.value
+                    val absRot = abs(rot)
                     val progress = progressProvider().coerceIn(0f, 1f)
-                    if (progress <= 0.002f) {
-                        drawArc(
-                            color = trackColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = stroke
-                        )
-                        return@onDrawBehind
-                    }
 
-                    if (progress >= 0.998f) {
-                        drawArc(
-                            color = indicatorColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = stroke
-                        )
-                        return@onDrawBehind
-                    }
-
-                    val activeSweepDeg = progress * 360f
-                    val activeSweepRad = progress * TWO_PI_F
-
-                    // 未播轨道：Material 3 Expressive 标志性平顺圆弧，与已播流体波浪形成清晰对比
-                    val trackSweepDeg = (360f - activeSweepDeg - gapDeg * 2f).coerceAtLeast(0f)
-                    if (trackSweepDeg > 1f) {
-                        drawArc(
-                            color = trackColor,
-                            startAngle = -90f + activeSweepDeg + gapDeg,
-                            sweepAngle = trackSweepDeg,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = stroke
-                        )
-                    }
-
-                    // 遵循 M3 WavyProgressIndicatorDefaults.indicatorAmplitude：极短或临近结束时柔和收敛振幅
-                    val edgeScale = smoothstep(0.0f, 0.08f, progress) * (1f - smoothstep(0.95f, 1.0f, progress))
-                    val effAmp = maxWaveAmplitudePx * ampFrac * edgeScale
-
-                    if (effAmp <= 0.12f) {
-                        drawArc(
-                            color = indicatorColor,
-                            startAngle = -90f,
-                            sweepAngle = activeSweepDeg,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = stroke
-                        )
-                    } else {
-                        val phase = if (animateDeterminateWave) {
-                            determinateWavePhaseState.floatValue.also { lastWavePhase[0] = it }
-                        } else {
-                            // 暂停/离屏期间冻结在当前相位，避免相位跳变
-                            lastWavePhase[0]
+                    rotate(degrees = 360f * rot) {
+                        if (progress <= 0.002f) {
+                            drawPath(path = morphedComposePath, color = trackColor, style = stroke)
+                            return@rotate
                         }
-                        buildCircularWavePath(
-                            path = indicatorPath,
-                            centerX = centerX,
-                            centerY = centerY,
-                            baseRadius = baseRadius,
-                            waveAmplitude = effAmp,
-                            wavePhaseRad = phase,
-                            startAngleRad = START_TOP_RAD,
-                            sweepAngleRad = activeSweepRad,
-                            closeLoop = false
+                        if (progress >= 0.998f) {
+                            drawPath(path = morphedComposePath, color = indicatorColor, style = stroke)
+                            return@rotate
+                        }
+
+                        val gap = (length * 0.006f) + stroke.width
+
+                        val indStart = (length * absRot) + (gap * 0.5f)
+                        val rawIndEnd = (length * (progress + absRot)) - (gap * 0.5f)
+                        indicatorPath.reset()
+                        if (indStart < length) {
+                            pathMeasurer.getSegment(
+                                startDistance = indStart,
+                                stopDistance = min(length, max(rawIndEnd, indStart + 0.1f)),
+                                destination = indicatorPath,
+                                startWithMoveTo = true
+                            )
+                        }
+
+                        val postEnd = (length * (progress + absRot - 1f)) - (gap * 0.5f)
+                        postPath.reset()
+                        if (postEnd > 0.5f) {
+                            pathMeasurer.getSegment(
+                                startDistance = 0f,
+                                stopDistance = min(length, postEnd),
+                                destination = postPath,
+                                startWithMoveTo = true
+                            )
+                        }
+
+                        val trackStart = max(
+                            (length * (progress + absRot)) + (gap * 0.5f),
+                            (length * absRot) + (gap * 1.5f)
                         )
+                        val trackEnd = min((length * (1f + absRot)) - (gap * 0.5f), length)
+                        trackPath.reset()
+                        if (trackEnd > trackStart + 0.5f) {
+                            pathMeasurer.getSegment(
+                                startDistance = trackStart,
+                                stopDistance = trackEnd,
+                                destination = trackPath,
+                                startWithMoveTo = true
+                            )
+                        }
+
+                        // 修复原版 Horologist 在 progress + absRot > 1f 时 preTrack 与 postPath 重叠的问题
+                        val preStart = if (postEnd > 0.5f) postEnd + gap else 0f
+                        val preEnd = (length * absRot) - (gap * 0.5f)
+                        preTrack.reset()
+                        if (preEnd > preStart + 0.5f) {
+                            pathMeasurer.getSegment(
+                                startDistance = preStart,
+                                stopDistance = min(length, preEnd),
+                                destination = preTrack,
+                                startWithMoveTo = true
+                            )
+                        }
+
+                        drawPath(path = preTrack, color = trackColor, style = stroke)
+                        drawPath(path = trackPath, color = trackColor, style = stroke)
                         drawPath(path = indicatorPath, color = indicatorColor, style = stroke)
+                        drawPath(path = postPath, color = indicatorColor, style = stroke)
                     }
                 }
             }
@@ -638,38 +615,66 @@ fun HorologistPlayPauseProgressButton(
     isVisible: Boolean = true,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
-    containerSize: Dp = 76.dp,
-    buttonSize: Dp = 58.dp,
-    strokeWidth: Dp = 3.5.dp
+    containerSize: Dp = 80.dp,
+    buttonSize: Dp = containerSize - 16.dp,
+    strokeWidth: Dp = 4.dp
 ) {
     val density = LocalDensity.current
+    val showScallop = isPlaying && !isPreparing
 
-    val buttonMorphProgress = animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0f,
+    val shapeMorphProgress = animateFloatAsState(
+        targetValue = if (showScallop) 1f else 0f,
         animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
         label = "ShapeMorphProgress"
     )
 
-    val waveAmplitudeFraction = animateFloatAsState(
-        targetValue = if (isPlaying || isPreparing) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "WaveAmplitude"
-    )
+    // 官方 Horologist 同轴逆转（-36° / 3000ms，每周期整转 1 瓣无缝循环）；
+    // 以 ~25fps 节能节拍驱动，仅在可见且稳态播放时运行，暂停/缓冲/切页/息屏立即零唤醒。
+    val animateRotation = isVisible && showScallop
+    val rotationProgressState = remember { mutableFloatStateOf(0f) }
 
-    val buttonMorph = remember(density, buttonSize) {
-        val buttonSizePx = with(density) { buttonSize.toPx() }
+    LaunchedEffect(isPreparing) {
+        if (isPreparing) {
+            rotationProgressState.floatValue = 0f
+        }
+    }
+
+    LaunchedEffect(animateRotation) {
+        if (!animateRotation) return@LaunchedEffect
+        var lastMs = SystemClock.uptimeMillis()
+        while (true) {
+            delay(40L)
+            val nowMs = SystemClock.uptimeMillis()
+            val dt = (nowMs - lastMs).coerceIn(0L, 250L)
+            lastMs = nowMs
+            var next = rotationProgressState.floatValue -
+                (dt / HOROLOGIST_PETAL_ROTATION_DURATION_MS) * HOROLOGIST_ONE_PETAL_TURN
+            if (next <= -HOROLOGIST_ONE_PETAL_TURN) {
+                next += HOROLOGIST_ONE_PETAL_TURN
+            }
+            rotationProgressState.floatValue = next
+        }
+    }
+
+    val buttonMorph = remember(density, containerSize, buttonSize) {
+        val buttonSizePx = with(density) { buttonSize.toPx() }.coerceAtLeast(16f)
         val circle = HorologistShapes.pillPolygon(buttonSizePx, buttonSizePx)
-        val scallop = HorologistShapes.innerScallopPolygon(density, buttonSize)
-        val scaledScallop = with(HorologistShapes) { scallop.scaleToSize(buttonSizePx) }
-        Morph(circle, scaledScallop)
+        val scallop = with(HorologistShapes) {
+            innerScallopPolygon(density, containerSize).scaleToSize(buttonSizePx)
+        }
+        Morph(circle, scallop)
     }
 
     val buttonShape = remember(buttonMorph) {
-        MorphedScallopShape(buttonMorph, buttonMorphProgress)
+        MorphedScallopShape(buttonMorph, shapeMorphProgress)
     }
+
+    // 保留动态专辑取色，同时复刻 Horologist 官方明暗层次（外圈高亮已播波浪 + 不透明暗色未播波浪防接缝叠色）
+    val buttonContainerColor = MaterialTheme.colorScheme.primary
+    val buttonContentColor = MaterialTheme.colorScheme.onPrimary
+    val indicatorColor = lerp(buttonContainerColor, Color.White, 0.28f)
+    val trackColor = lerp(MaterialTheme.colorScheme.surfaceContainer, Color.Black, 0.15f)
+    val iconSize = if (buttonSize >= 60.dp) IconButtonDefaults.LargeIconSize else 28.dp
 
     Box(
         modifier = modifier.size(containerSize),
@@ -677,33 +682,42 @@ fun HorologistPlayPauseProgressButton(
     ) {
         HorologistWavyProgressIndicator(
             progressProvider = progressProvider,
-            isPlaying = isPlaying,
             isPreparing = isPreparing,
             isVisible = isVisible,
-            waveAmplitudeFraction = waveAmplitudeFraction,
+            shapeMorphProgress = shapeMorphProgress,
+            rotationProgress = rotationProgressState,
+            containerSize = containerSize,
             strokeWidth = strokeWidth,
-            indicatorColor = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+            indicatorColor = indicatorColor,
+            trackColor = trackColor,
             modifier = Modifier.fillMaxSize()
         )
 
+        // 内圈 10 瓣花朵按钮通过 GPU graphicsLayer 同轴旋转，避免每帧重建 Outline；居中图标保持静止正向
         FilledIconButton(
             onClick = onToggle,
             onLongClick = onLongClick,
             onLongClickLabel = onLongClickLabel,
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                containerColor = buttonContainerColor,
+                contentColor = buttonContentColor
             ),
             modifier = Modifier
                 .size(buttonSize)
+                .semantics {
+                    contentDescription = if (isPlaying) "暂停" else "播放"
+                }
+                .graphicsLayer {
+                    rotationZ = 360f * rotationProgressState.floatValue
+                }
                 .clip(buttonShape)
-        ) {
-            Icon(
-                imageVector = if (isPlaying) HorologistIcons.Pause else HorologistIcons.Play,
-                contentDescription = if (isPlaying) "暂停" else "播放",
-                modifier = Modifier.size(IconButtonDefaults.LargeIconSize)
-            )
-        }
+        ) {}
+
+        Icon(
+            imageVector = if (isPlaying) HorologistIcons.Pause else HorologistIcons.Play,
+            contentDescription = null,
+            tint = buttonContentColor,
+            modifier = Modifier.size(iconSize)
+        )
     }
 }
