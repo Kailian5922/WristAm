@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -16,11 +17,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
+import androidx.media3.ui.WearUnsuitableOutputPlaybackSuppressionResolverListener
 import com.applemusic.android.apple.AppleCache
 import com.applemusic.android.apple.AppleLibrarySync
 import com.applemusic.android.apple.MusicRepository
@@ -64,6 +67,7 @@ object PlaybackEngine {
         val playbackState: Int = Player.STATE_IDLE,
         val preparing: Boolean = false,
         val preparingNote: String = "",
+        val playbackSuppressedForUnsuitableOutput: Boolean = false,
         val durationMs: Long = 0L,
         val seekRevision: Long = 0L,
         val revision: Long = 0L
@@ -214,12 +218,15 @@ object PlaybackEngine {
             playbackState = p?.playbackState ?: Player.STATE_IDLE,
             preparing = preparing,
             preparingNote = preparingNote,
+            playbackSuppressedForUnsuitableOutput =
+                p?.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT,
             durationMs = dur,
             seekRevision = seekCounter.get(),
             revision = stateRevision.incrementAndGet()
         )
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     fun init(
         context: Context,
         serviceClass: Class<out MediaSessionService>? = null
@@ -240,19 +247,32 @@ object PlaybackEngine {
             return
         }
 
-        val p = ExoPlayer.Builder(context.applicationContext).build()
-        p.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .build(),
-            /* handleAudioFocus = */ true
-        )
-        p.setHandleAudioBecomingNoisy(true)
-        // 灭屏播放保活，避免 Wear OS Doze 中断音频解码
-        p.setWakeMode(C.WAKE_MODE_LOCAL)
+        val appCtx = context.applicationContext
+        val isWatch = appCtx.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        val builder = ExoPlayer.Builder(appCtx)
+            .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+        if (isWatch) {
+            // 遵循 Wear OS 音频播放规范：默认防止通过手表内置扬声器意外外放，
+            // 并与系统媒体输出切换器 / 蓝牙耳机引导协同（Wear OS 5.1+ 用户可在切换器手动允许手表扬声器）
+            builder.setSuppressPlaybackOnUnsuitableOutput(true)
+        }
+        val p = builder.build()
+        if (isWatch) {
+            p.addListener(WearUnsuitableOutputPlaybackSuppressionResolverListener(appCtx))
+        }
 
         p.addListener(object : Player.Listener {
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                Logx.i(TAG, "playbackSuppressionReason=$playbackSuppressionReason")
+                dispatchStateChanged()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 Logx.i(TAG, "playbackState=$playbackState (1=IDLE 2=BUFFERING 3=READY 4=ENDED)")
                 if (playbackState == Player.STATE_READY) {
@@ -396,7 +416,10 @@ object PlaybackEngine {
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_PREVIOUS,
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-            Player.COMMAND_PLAY_PAUSE
+            Player.COMMAND_PLAY_PAUSE,
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_FORWARD,
+            Player.COMMAND_SEEK_BACK
         )
 
         override fun getAvailableCommands(): Player.Commands {

@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,17 +26,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TextButton
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import com.applemusic.lyricstool.R
+import com.applemusic.lyricstool.wear.audio.WearAudioOutputManager
 import com.applemusic.lyricstool.wear.ui.components.HorologistIcons
 import com.applemusic.lyricstool.wear.ui.components.WearConfirmDialog
 import com.applemusic.lyricstool.wear.viewmodel.BrowseViewModel
@@ -54,7 +61,9 @@ fun BrowseMenuScreen(
     onToast: (String, Boolean) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     var showClearCacheConfirm by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
@@ -67,7 +76,13 @@ fun BrowseMenuScreen(
                 .padding(horizontal = 10.dp)
         ) {
             item(key = "browse_header") {
-                ListHeader(modifier = Modifier.fillMaxWidth()) {
+                ListHeader(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
+                ) {
                     Text(
                         "媒体库",
                         style = MaterialTheme.typography.titleMedium,
@@ -79,12 +94,16 @@ fun BrowseMenuScreen(
             item(key = "menu_radio") {
                 FilledTonalButton(
                     onClick = onOpenRadio,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(HorologistIcons.Radio, contentDescription = null)
@@ -97,12 +116,16 @@ fun BrowseMenuScreen(
             item(key = "menu_queue") {
                 FilledTonalButton(
                     onClick = onOpenQueue,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -119,12 +142,16 @@ fun BrowseMenuScreen(
             item(key = "menu_library") {
                 FilledTonalButton(
                     onClick = onOpenLibrarySongs,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.LibraryMusic, contentDescription = null)
@@ -137,12 +164,16 @@ fun BrowseMenuScreen(
             item(key = "menu_playlists") {
                 FilledTonalButton(
                     onClick = onOpenPlaylists,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null)
@@ -155,12 +186,16 @@ fun BrowseMenuScreen(
             item(key = "menu_search") {
                 FilledTonalButton(
                     onClick = onOpenSearch,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.Search, contentDescription = null)
@@ -173,12 +208,16 @@ fun BrowseMenuScreen(
             item(key = "menu_downloads") {
                 FilledTonalButton(
                     onClick = onOpenDownloads,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (state.activeDownloadCount > 0) {
@@ -219,11 +258,46 @@ fun BrowseMenuScreen(
                 }
             }
 
+            // 音频输出 / 蓝牙耳机快捷切换（Wear OS 5+ 呼出媒体输出切换器，旧版本直达蓝牙音频设置）
+            item(key = "menu_audio_output") {
+                FilledTonalButton(
+                    onClick = {
+                        if (!WearAudioOutputManager.launchAudioOutputSelector(context)) {
+                            onToast("无法打开音频输出设置", true)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.rounded_headphones_24),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("音频输出 / 耳机", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    }
+                }
+            }
+
             item(key = "menu_sync") {
                 OutlinedButton(
                     enabled = !state.syncing,
                     onClick = { viewModel.syncLibrary(onToast) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     val text = if (state.syncing) {
                         state.syncNote.ifBlank { "同步中…" }
@@ -237,7 +311,11 @@ fun BrowseMenuScreen(
             item(key = "menu_clear_cache") {
                 OutlinedButton(
                     onClick = { showClearCacheConfirm = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     Text("清理临时缓存", style = MaterialTheme.typography.labelSmall)
                 }
@@ -246,7 +324,10 @@ fun BrowseMenuScreen(
             item(key = "menu_sign_out") {
                 TextButton(
                     onClick = { showSignOutConfirm = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding)
                 ) {
                     Text("退出账号", color = MaterialTheme.colorScheme.error)
                 }

@@ -21,6 +21,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 支持手表端通过 RemoteActivityHelper 一键拉起手机端伴侣完成 Apple Music 登录 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="wristam"
+                    android:host="login" />
+            </intent-filter>
         </activity>
         <activity
             android:name=".AppleMusicLoginActivity"

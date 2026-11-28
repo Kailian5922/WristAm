@@ -15,6 +15,18 @@ Lcom/applemusic/lyricstool/wear/EncryptedTokenStore;
 HSPLcom/applemusic/lyricstool/wear/EncryptedTokenStore;->**(**)**
 Lcom/applemusic/lyricstool/wear/di/WearAppContainer;
 HSPLcom/applemusic/lyricstool/wear/di/WearAppContainer;->**(**)**
+Lcom/applemusic/lyricstool/wear/audio/WearAudioOutputManager*;
+HSPLcom/applemusic/lyricstool/wear/audio/WearAudioOutputManager*;->**(**)**
+Lcom/applemusic/lyricstool/wear/net/WearWifiNetworkManager*;
+HSPLcom/applemusic/lyricstool/wear/net/WearWifiNetworkManager*;->**(**)**
+Lcom/applemusic/lyricstool/wear/auth/WearCompanionLauncher*;
+HSPLcom/applemusic/lyricstool/wear/auth/WearCompanionLauncher*;->**(**)**
+Lcom/applemusic/lyricstool/wear/tile/WristAmPlaybackTileService*;
+HSPLcom/applemusic/lyricstool/wear/tile/WristAmPlaybackTileService*;->**(**)**
+Lcom/applemusic/lyricstool/wear/work/SongDownloadWorker*;
+HSPLcom/applemusic/lyricstool/wear/work/SongDownloadWorker*;->**(**)**
+Lcom/applemusic/lyricstool/wear/work/LibrarySyncWorker*;
+HSPLcom/applemusic/lyricstool/wear/work/LibrarySyncWorker*;->**(**)**
 
 # ── Wear navigation root & dynamic theme/background ──
 Lcom/applemusic/lyricstool/wear/ui/navigation/**;

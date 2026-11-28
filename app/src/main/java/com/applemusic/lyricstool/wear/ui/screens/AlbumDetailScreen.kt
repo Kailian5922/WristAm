@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,13 +34,17 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Card
-import androidx.wear.compose.material3.FilledIconButton
+import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import coil.compose.AsyncImage
 import com.applemusic.lyricstool.wear.data.containsSong
 import com.applemusic.lyricstool.wear.data.findFor
@@ -58,6 +64,7 @@ fun AlbumDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
@@ -103,23 +110,18 @@ fun AlbumDetailScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = state.albumName.ifBlank { "专辑" },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(hyphens = Hyphens.Auto),
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (state.artistName.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = state.artistName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     val firstTrack = state.tracks.firstOrNull()
                                     onOpenArtist(
@@ -129,8 +131,17 @@ fun AlbumDetailScreen(
                                         firstTrack?.catalogId.orEmpty()
                                     )
                                 }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = state.artistName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     val yearStr = if (state.year > 0) "${state.year}年" else ""
                     val count = if (state.tracks.isNotEmpty()) state.tracks.size else state.trackCount
@@ -228,7 +239,7 @@ fun AlbumDetailScreen(
                         ) {
                             Text(
                                 text = state.errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(hyphens = Hyphens.Auto),
                                 color = MaterialTheme.colorScheme.error,
                                 textAlign = TextAlign.Center
                             )
@@ -254,7 +265,13 @@ fun AlbumDetailScreen(
                 }
                 else -> {
                     item(key = "album_tracks_hdr") {
-                        ListHeader(modifier = Modifier.fillMaxWidth()) {
+                        ListHeader(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .transformedHeight(this, transformationSpec)
+                                .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                            transformation = SurfaceTransformation(transformationSpec)
+                        ) {
                             Text("曲目 (${state.tracks.size})", style = MaterialTheme.typography.labelMedium)
                         }
                     }
@@ -274,12 +291,12 @@ fun AlbumDetailScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
+                                .transformedHeight(this, transformationSpec)
+                                .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                            transformation = SurfaceTransformation(transformationSpec)
                         ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Row(
@@ -295,7 +312,7 @@ fun AlbumDetailScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = song.name,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -322,27 +339,12 @@ fun AlbumDetailScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     SongDownloadActionButton(
                                         activeDownload = activeDownload,
                                         isDownloaded = isDownloaded,
-                                        onDownload = { viewModel.downloadSong(hit) },
-                                        buttonSize = 30.dp
+                                        onDownload = { viewModel.downloadSong(hit) }
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    FilledIconButton(
-                                        onClick = {
-                                            viewModel.playTrackAt(index)
-                                            onPlayed()
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = "播放",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
                                 }
                                 if (activeDownload != null) {
                                     WearDownloadLinearProgressBar(

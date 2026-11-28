@@ -42,7 +42,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +80,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +91,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.AmbientTickEffect
+import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.rememberActiveFocusRequester
 import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
@@ -98,6 +101,7 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.ripple
 import com.applemusic.android.lyrics.LyricLine
 import com.applemusic.lyricstool.data.SongHit
 import com.applemusic.lyricstool.wear.ui.theme.PlusJakartaSansFontFamily
@@ -568,7 +572,8 @@ private fun AppleMusicKaraokeSweepText(
             fontSize = baseFontSize,
             lineHeight = lineHeight,
             letterSpacing = (-0.2).sp,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            hyphens = Hyphens.Auto
         )
     }
     val baseTextStyle = remember(sharedTextStyle) {
@@ -853,7 +858,8 @@ private fun AppleMusicLyricLineItem(
                         lineHeight = lineHeight,
                         letterSpacing = (-0.2).sp,
                         color = inactiveColor,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        hyphens = Hyphens.Auto
                     )
                 }
                 Text(
@@ -1098,6 +1104,16 @@ fun LyricsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppResumed by remember { mutableStateOf(true) }
 
+    val ambientModeManager = LocalAmbientModeManager.current
+    val ambientMode = ambientModeManager?.currentAmbientMode
+    val isAmbient = ambientMode is AmbientMode.Ambient
+    var ambientTick by remember { mutableLongStateOf(0L) }
+    if (ambientModeManager != null && isAmbient) {
+        ambientModeManager.AmbientTickEffect {
+            ambientTick++
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             isAppResumed = event.targetState.isAtLeast(Lifecycle.State.RESUMED)
@@ -1107,11 +1123,11 @@ fun LyricsScreen(
     }
 
     val smoothPositionState = rememberSmoothPlaybackPositionMs(
-        isPlaying = state.isPlaying,
+        isPlaying = state.isPlaying && !isAmbient,
         isAppResumed = isAppResumed,
-        isVisible = isVisible,
+        isVisible = isVisible && !isAmbient,
         playbackKey = state.song?.id,
-        seekRevision = state.seekRevision,
+        seekRevision = state.seekRevision + ambientTick,
         positionReader = viewModel::positionMs
     )
 
@@ -1124,6 +1140,46 @@ fun LyricsScreen(
             if (!isSynced || lines.isEmpty()) -1
             else findActiveLineIndex(lines, smoothPositionState.value)
         }
+    }
+
+    if (isAmbient) {
+        // 氛围模式极简纯黑歌词视图：无 30fps 扫光、无景深模糊 RenderEffect，满足 >=85% 黑像素与防烧屏
+        val currentLine = lines.getOrNull(activeLineIndex.coerceAtLeast(0))
+        ScreenScaffold {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .padding(horizontal = 18.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                state.song?.title?.takeIf { it.isNotBlank() }?.let { title ->
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = Color.White.copy(alpha = 0.60f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                Text(
+                    text = currentLine?.text?.ifBlank { null } ?: (state.song?.artist ?: "暂无歌词"),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        hyphens = Hyphens.Auto
+                    ),
+                    color = Color.White,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        return
     }
 
     val pageState = rememberWearLyricsPageState(initialFirstVisibleItemIndex = 0)
@@ -1294,7 +1350,7 @@ fun LyricsScreen(
                                 )
                             }
                         },
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(40.dp)
                     ) {
                         Text("回到正在播放", fontSize = 11.sp)
                     }

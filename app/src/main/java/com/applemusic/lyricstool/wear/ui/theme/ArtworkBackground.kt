@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -21,18 +20,28 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
 /**
- * 动态高斯柔化专辑封面背景（遵循 Google Horologist 规范）：
+ * 动态高斯柔化专辑封面背景（遵循 Google Horologist 与 Wear OS 氛围模式规范）：
  * - 48x48 低分辨率硬件纹理采样 + GPU 双线性插值自然柔化（零高斯着色器开销）；
  * - 径向暗角渐变融入圆形表圈；
- * - 支持歌词页柔和暗化遮罩 [scrimAlpha]，让强调色逐字歌词在亮色封面上依然通透易读。
+ * - 氛围模式（[isAmbient] == true）下自动切为纯黑底（#000000），严格满足亮像素 <= 15% 与防烧屏要求。
  */
 @Composable
 fun HorologistArtworkBackground(
     artworkUrl: String?,
     modifier: Modifier = Modifier,
     colorScheme: ColorScheme = MaterialTheme.colorScheme,
-    scrimAlpha: Float = 0f
+    scrimAlpha: Float = 0f,
+    isAmbient: Boolean = false
 ) {
+    if (isAmbient) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        )
+        return
+    }
+
     val context = LocalContext.current
     val imageRequest = remember(artworkUrl) {
         if (artworkUrl.isNullOrBlank()) null

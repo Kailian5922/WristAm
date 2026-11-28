@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.SystemClock
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -13,11 +14,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Timer
@@ -40,6 +43,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -50,13 +54,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.AmbientTickEffect
+import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.rememberActiveFocusRequester
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledIconButton
+import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.OutlinedIconButton
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
@@ -75,11 +84,11 @@ private fun Configuration.getScreenSizeInDpFromPercentage(percent: Float): Dp =
     ceil(screenHeightDp * percent / 100f).dp
 
 /**
- * 严格保持 Google Horologist 播放器视觉布局：
- * - TopSection：跑马灯歌名 + 可点击进入歌手主页的强调色艺人名；
- * - MiddleSection：上一首 + 10-scallop 波浪形变进度播放/暂停按钮（长按进入定时播放）+ 下一首；
- * - BottomSection：定时倒计时胶囊（激活时位于播放按钮下方不重叠）+ 缓冲状态或播放队列、离线下载进度与收藏快捷按钮；
- * - 表冠旋转调节媒体音量 + 零多余重组的绘制期进度更新。
+ * Google Horologist + Material 3 Expressive 播放器主屏：
+ * - 完整支持 Wear OS 氛围模式（AOD / Wear OS 6 全局常亮）：微光态下自动切纯黑、隐藏进度环与跑马灯、轮廓化按钮；
+ * - 完整遵循 Wear OS 音频指南：当未连蓝牙耳机触发防外放抑制时，展示一键「连接耳机 / 切换输出」引导；
+ * - 完整遵循 Wear OS 质量标准 WO-V1/V2/V14/V16 与系统状态栏边衬区（`contentPadding`）；
+ * - 按钮具备 M3 Expressive 按压形变（`IconButtonDefaults.animatedShapes()`）与流动波浪进度环。
  */
 @Composable
 fun PlayerScreen(
@@ -95,12 +104,25 @@ fun PlayerScreen(
     val context = LocalContext.current
     val hasSleepTimer = state.sleepTimerEndElapsedMs != null
 
+    val ambientModeManager = LocalAmbientModeManager.current
+    val ambientMode = ambientModeManager?.currentAmbientMode
+    val isAmbient = ambientMode is AmbientMode.Ambient
+    val isLowBitAmbient = (ambientMode as? AmbientMode.Ambient)?.isLowBitAmbientSupported == true
+
+    // 微光模式下仅在系统 AmbientTick 回调（约每分钟）刷新一次，确保零高频唤醒
+    var ambientTickCount by remember { mutableLongStateOf(0L) }
+    if (ambientModeManager != null && isAmbient) {
+        ambientModeManager.AmbientTickEffect {
+            ambientTickCount++
+        }
+    }
+
     val middleSectionMinimumHeight = remember(configuration) {
         if (configuration.isLargeScreen) 84.dp else 78.dp
     }
     val topSectionTopPadding = remember(configuration, hasSleepTimer) {
         if (hasSleepTimer && !configuration.isLargeScreen) {
-            12.dp
+            10.dp
         } else {
             configuration.getScreenSizeInDpFromPercentage(
                 if (configuration.isLargeScreen) 10f else 8f
@@ -109,22 +131,15 @@ fun PlayerScreen(
     }
     val topSectionBottomPadding = remember(configuration, hasSleepTimer) {
         if (hasSleepTimer && !configuration.isLargeScreen) {
-            3.dp
+            2.dp
         } else if (configuration.isLargeScreen) {
-            8.dp
-        } else {
             6.dp
+        } else {
+            4.dp
         }
     }
     val middleSectionHeight = remember(configuration) {
         max(middleSectionMinimumHeight, configuration.screenHeightDp.dp * 0.36f)
-    }
-    val topSectionHeight = remember(configuration, hasSleepTimer) {
-        if (hasSleepTimer && !configuration.isLargeScreen) {
-            54.dp
-        } else {
-            max(66.dp, (configuration.screenHeightDp.dp - middleSectionHeight) / 2f)
-        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -137,7 +152,7 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 绘制期实时插值锚点：每 500ms 与 ExoPlayer 对齐一次，波浪 60fps 绘制期间进度头顺滑推进、零重组
+    // 绘制期实时插值锚点：仅在交互态且可见且播放中才每 500ms 对齐 ExoPlayer，氛围模式零唤醒
     val progressAnchorPosMs = remember { mutableLongStateOf(0L) }
     val progressAnchorElapsedMs = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val progressDurationMs = remember { mutableLongStateOf(0L) }
@@ -149,7 +164,8 @@ fun PlayerScreen(
         state.currentSong?.id,
         state.seekRevision,
         isVisible,
-        isAppResumed
+        isAppResumed,
+        isAmbient
     ) {
         fun syncAnchor() {
             val dur = viewModel.durationMs().takeIf { it > 0L } ?: state.durationMs
@@ -158,7 +174,7 @@ fun PlayerScreen(
             progressAnchorPosMs.longValue = pos
             progressAnchorElapsedMs.longValue = SystemClock.elapsedRealtime()
         }
-        val live = isAppResumed && isVisible && state.isPlaying
+        val live = isAppResumed && isVisible && state.isPlaying && !isAmbient
         progressIsLive.value = live
         syncAnchor()
         if (!live) return@LaunchedEffect
@@ -192,8 +208,110 @@ fun PlayerScreen(
     }
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
 
-    ScreenScaffold {
+    ScreenScaffold { contentPadding ->
+        val topInset = contentPadding.calculateTopPadding()
+        val effectiveTopPadding = max(topSectionTopPadding, topInset)
         val focusRequester = rememberActiveFocusRequester()
+
+        if (isAmbient) {
+            // 遵循 Wear OS 氛围模式（AOD）设计准则：>=85% 纯黑像素、元素位置与交互态对齐、轮廓按钮、零动画/跑马灯
+            val strokeColor = if (isLowBitAmbient) Color.White else Color.White.copy(alpha = 0.72f)
+            val secondaryTextColor = if (isLowBitAmbient) Color.White else Color.White.copy(alpha = 0.65f)
+            @Suppress("UNUSED_EXPRESSION")
+            ambientTickCount
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = effectiveTopPadding, bottom = topSectionBottomPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        val song = state.currentSong
+                        Text(
+                            text = song?.title ?: "未在播放",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                hyphens = Hyphens.Auto
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                        val artist = song?.artist
+                        if (!artist.isNullOrBlank()) {
+                            Text(
+                                text = artist,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                color = secondaryTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                // 居中轮廓化播放/暂停按钮（低亮像素 + 保持交互态同位）
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = middleSectionHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlinedIconButton(
+                        onClick = viewModel::togglePlayPause,
+                        border = BorderStroke(1.5.dp, strokeColor),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(
+                            contentColor = strokeColor
+                        ),
+                        modifier = Modifier.size(62.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (state.isPlaying) HorologistIcons.Pause else HorologistIcons.Play,
+                            contentDescription = if (state.isPlaying) "暂停" else "播放",
+                            tint = strokeColor,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val ambientSubtitle = when {
+                        state.sleepTimerEndElapsedMs != null -> "定时播放已开启"
+                        state.audioOutput.hasExternalOutput -> state.audioOutput.outputName
+                        else -> if (state.isPlaying) "播放中" else "已暂停"
+                    }
+                    Text(
+                        text = ambientSubtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            return@ScreenScaffold
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -230,13 +348,14 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Section (MediaInfoDisplay)
+                // Top Section (MediaInfoDisplay)：采用弹性最小高度 + contentPadding 避让系统状态栏（WO-V1）
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .requiredHeight(topSectionHeight)
-                        .padding(top = topSectionTopPadding, bottom = topSectionBottomPadding)
-                        .padding(horizontal = 14.dp),
+                        .weight(1f, fill = false)
+                        .heightIn(min = if (hasSleepTimer && !configuration.isLargeScreen) 48.dp else 56.dp)
+                        .padding(top = effectiveTopPadding, bottom = topSectionBottomPadding)
+                        .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -246,7 +365,10 @@ fun PlayerScreen(
                         val song = state.currentSong
                         Text(
                             text = song?.title ?: "未在播放",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                hyphens = Hyphens.Auto
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Clip,
                             textAlign = TextAlign.Center,
@@ -287,22 +409,23 @@ fun PlayerScreen(
                     }
                 }
 
-                // Middle Section (Prev / Scallop Play-Pause / Next)
+                // Middle Section (Prev / Flowing Wavy Play-Pause / Next)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .requiredHeight(middleSectionHeight),
+                        .heightIn(min = middleSectionHeight),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 10.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilledTonalIconButton(
                             onClick = viewModel::prev,
+                            shapes = IconButtonDefaults.animatedShapes(),
                             modifier = Modifier.size(IconButtonDefaults.DefaultButtonSize),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -320,7 +443,7 @@ fun PlayerScreen(
                             isPlaying = state.isPlaying,
                             isPreparing = state.isPreparing,
                             progressProvider = liveProgressProvider,
-                            isVisible = isVisible && isAppResumed,
+                            isVisible = isVisible && isAppResumed && !isAmbient,
                             onToggle = viewModel::togglePlayPause,
                             onLongClick = onOpenSleepTimer,
                             onLongClickLabel = "定时播放"
@@ -328,6 +451,7 @@ fun PlayerScreen(
 
                         FilledIconButton(
                             onClick = viewModel::next,
+                            shapes = IconButtonDefaults.animatedShapes(),
                             modifier = Modifier.size(IconButtonDefaults.DefaultButtonSize),
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryDim,
@@ -343,25 +467,18 @@ fun PlayerScreen(
                     }
                 }
 
-                // Bottom Section (Sleep Timer Badge + Preparing note / Queue, Download & Favorite)
+                // Bottom Section (Sleep Timer Badge + Audio Output Guard / Queue, Download & Favorite)
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(
-                            top = if (hasSleepTimer) {
-                                if (configuration.isLargeScreen) 2.dp else 3.dp
-                            } else {
-                                0.dp
-                            },
-                            bottom = if (hasSleepTimer) 9.dp else 6.dp
+                            top = if (hasSleepTimer) 1.dp else 0.dp,
+                            bottom = if (hasSleepTimer) 8.dp else 6.dp
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = if (hasSleepTimer) {
-                        Arrangement.spacedBy(
-                            if (configuration.isLargeScreen) 4.dp else 3.dp,
-                            Alignment.CenterVertically
-                        )
+                        Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                     } else {
                         Arrangement.Center
                     }
@@ -377,7 +494,29 @@ fun PlayerScreen(
 
                     val showNote = state.isPreparing ||
                         (!state.isPlaying && state.preparingNote.isNotBlank())
-                    if (showNote) {
+                    if (state.playbackSuppressedForUnsuitableOutput) {
+                        // 遵循 Wear OS 音频指南：未连蓝牙耳机防外放拦截时，一键引导至媒体输出切换器/蓝牙设置
+                        FilledTonalButton(
+                            onClick = { viewModel.openAudioOutputSelector(context, onToast) },
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .padding(horizontal = 20.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.rounded_headphones_24),
+                                    contentDescription = "连接音频设备",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "连接耳机播放",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else if (showNote) {
                         val note = state.preparingNote.ifBlank { "正在下载音频缓存…" }
                         Text(
                             text = note,
@@ -392,30 +531,20 @@ fun PlayerScreen(
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     } else {
+                        // 严格保持 >= 40dp 触控目标（WO-V2）与 >= 10sp 字号（WO-V14），且 3 枚按钮总宽在 192dp 圆屏弦长内不裁切
                         val activeDownload = state.activeDownload
-                        val bottomButtonSize = when {
-                            !hasSleepTimer -> 40.dp
-                            configuration.isLargeScreen -> 36.dp
-                            else -> 30.dp
-                        }
-                        val bottomIconSize = when {
-                            !hasSleepTimer -> 20.dp
-                            configuration.isLargeScreen -> 18.dp
-                            else -> 16.dp
-                        }
-                        val bottomSpacing = if (hasSleepTimer && !configuration.isLargeScreen) 8.dp else 10.dp
-                        val downloadRingSize = (bottomButtonSize - 6.dp).coerceAtLeast(24.dp)
-                        val downloadFontSize = when {
-                            !hasSleepTimer -> 9.sp
-                            configuration.isLargeScreen -> 8.sp
-                            else -> 7.5.sp
-                        }
+                        val bottomButtonSize = 40.dp
+                        val bottomIconSize = 20.dp
+                        val bottomSpacing = if (configuration.isLargeScreen) 10.dp else 8.dp
+                        val downloadRingSize = 34.dp
+
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(bottomSpacing),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             FilledTonalIconButton(
                                 onClick = onOpenQueue,
+                                shapes = IconButtonDefaults.animatedShapes(),
                                 modifier = Modifier.size(bottomButtonSize),
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -431,6 +560,7 @@ fun PlayerScreen(
                             FilledTonalIconButton(
                                 onClick = viewModel::downloadCurrentSong,
                                 enabled = state.currentSong != null,
+                                shapes = IconButtonDefaults.animatedShapes(),
                                 modifier = Modifier.size(bottomButtonSize),
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = if (state.isDownloaded && activeDownload == null) {
@@ -460,9 +590,9 @@ fun PlayerScreen(
                                             )
                                         )
                                         Text(
-                                            text = if (percent >= 100) "100" else "$percent%",
+                                            text = "$percent",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = downloadFontSize,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             color = MaterialTheme.colorScheme.primary
@@ -483,6 +613,7 @@ fun PlayerScreen(
                             FilledTonalIconButton(
                                 onClick = { viewModel.toggleFavorite(onToast) },
                                 enabled = !state.favoritePending && state.currentSong != null,
+                                shapes = IconButtonDefaults.animatedShapes(),
                                 modifier = Modifier.size(bottomButtonSize),
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = if (state.isFavorited) {
@@ -565,7 +696,7 @@ private fun SleepTimerBadge(
                 shape = SleepTimerBadgeShape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 1.5.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

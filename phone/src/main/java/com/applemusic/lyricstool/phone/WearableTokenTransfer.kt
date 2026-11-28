@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -41,6 +43,19 @@ object WearableTokenTransfer {
         }
 
         val appContext = context.applicationContext
+        val gmsStatus = try {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext)
+        } catch (_: Throwable) {
+            ConnectionResult.SERVICE_MISSING
+        }
+        if (gmsStatus != ConnectionResult.SUCCESS) {
+            postResult(
+                onResult,
+                "当前手机未启用 Google Play 服务（Data Layer 不可用），请使用下方「导出为密钥文件」或「复制密钥文本」导入手表"
+            )
+            return
+        }
+
         Wearable.getCapabilityClient(appContext)
             .getCapability(CAPABILITY_TOKEN_RECEIVER, CapabilityClient.FILTER_REACHABLE)
             .addOnSuccessListener { info ->

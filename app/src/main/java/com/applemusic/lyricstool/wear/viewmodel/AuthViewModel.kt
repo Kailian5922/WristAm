@@ -1,8 +1,11 @@
 package com.applemusic.lyricstool.wear.viewmodel
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.applemusic.lyricstool.wear.auth.CompanionAvailability
+import com.applemusic.lyricstool.wear.auth.WearCompanionLauncher
 import com.applemusic.lyricstool.wear.data.AuthRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,7 +17,9 @@ data class AuthUiState(
     val tokenInput: String = "",
     val showManual: Boolean = false,
     val status: String = "",
-    val busy: Boolean = false
+    val busy: Boolean = false,
+    val companion: CompanionAvailability = CompanionAvailability(),
+    val showOpenOnPhoneDialog: Boolean = false
 )
 
 class AuthViewModel(
@@ -35,6 +40,44 @@ class AuthViewModel(
                 }
             }
         }
+    }
+
+    fun checkCompanionAvailability(context: Context) {
+        viewModelScope.launch {
+            val info = WearCompanionLauncher.checkCompanion(context)
+            _uiState.update { it.copy(companion = info) }
+        }
+    }
+
+    fun openLoginOnPhone(context: Context) {
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, status = "正在唤起配对手机…") }
+        viewModelScope.launch {
+            val result = WearCompanionLauncher.openLoginOnPhone(context, _uiState.value.companion)
+            result.fold(
+                onSuccess = { msg ->
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            status = msg,
+                            showOpenOnPhoneDialog = true
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(
+                            busy = false,
+                            status = "无法自动唤起手机（${e.message ?: "请手动打开手机 WristAM"}），也可导入密钥文件"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissOpenOnPhoneDialog() {
+        _uiState.update { it.copy(showOpenOnPhoneDialog = false) }
     }
 
     fun onTokenInputChanged(value: String) {

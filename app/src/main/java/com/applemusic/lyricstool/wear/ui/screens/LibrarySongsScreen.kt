@@ -7,10 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -18,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -26,12 +24,14 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Card
-import androidx.wear.compose.material3.FilledIconButton
-import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import com.applemusic.android.apple.AppleLibrarySync
 import com.applemusic.lyricstool.data.SongHit
 import com.applemusic.lyricstool.wear.data.containsSong
@@ -42,6 +42,7 @@ import com.applemusic.lyricstool.wear.ui.components.WearBackHeader
 import com.applemusic.lyricstool.wear.ui.components.WearDownloadLinearProgressBar
 import com.applemusic.lyricstool.wear.viewmodel.BrowseViewModel
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun LibrarySongsScreen(
     browseViewModel: BrowseViewModel,
@@ -52,9 +53,21 @@ fun LibrarySongsScreen(
     val state by browseViewModel.uiState.collectAsStateWithLifecycle()
     val songs = state.librarySongs
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     var visibleLimit by remember { mutableIntStateOf(20) }
 
-    ScreenScaffold(scrollState = listState) { contentPadding ->
+    ScreenScaffold(
+        scrollState = listState,
+        edgeButton = {
+            if (songs.size > visibleLimit) {
+                EdgeButton(
+                    onClick = { visibleLimit += 25 }
+                ) {
+                    Text("更多 (${songs.size - visibleLimit})")
+                }
+            }
+        }
+    ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
@@ -70,7 +83,7 @@ fun LibrarySongsScreen(
                 item(key = "lib_empty") {
                     Text(
                         text = "资料库为空，可在上一页点击“全库刷新同步”",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(hyphens = Hyphens.Auto),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
@@ -95,12 +108,12 @@ fun LibrarySongsScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Row(
@@ -110,7 +123,7 @@ fun LibrarySongsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = row.title,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -130,23 +143,12 @@ fun LibrarySongsScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 SongDownloadActionButton(
                                     activeDownload = activeDownload,
                                     isDownloaded = isDownloaded,
                                     onDownload = { browseViewModel.downloadSong(hit) }
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                FilledIconButton(
-                                    onClick = { onPlaySong(hit) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.PlayArrow,
-                                        contentDescription = "播放",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
                             }
                             if (activeDownload != null) {
                                 WearDownloadLinearProgressBar(
@@ -154,19 +156,6 @@ fun LibrarySongsScreen(
                                     barHeight = 3.dp
                                 )
                             }
-                        }
-                    }
-                }
-
-                if (songs.size > visibleLimit) {
-                    item(key = "lib_more") {
-                        OutlinedButton(
-                            onClick = { visibleLimit += 25 },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                        ) {
-                            Text("加载更多 (${songs.size - visibleLimit})")
                         }
                     }
                 }

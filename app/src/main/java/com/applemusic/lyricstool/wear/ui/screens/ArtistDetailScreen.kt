@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,16 +38,20 @@ import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import coil.compose.AsyncImage
 import com.applemusic.android.apple.AppleAlbum
 import com.applemusic.lyricstool.wear.data.containsSong
@@ -68,6 +74,7 @@ fun ArtistDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
@@ -97,7 +104,7 @@ fun ArtistDetailScreen(
                                 onClick = { viewModel.selectArtistTab(artist) },
                                 modifier = Modifier
                                     .padding(horizontal = 3.dp)
-                                    .height(32.dp),
+                                    .heightIn(min = 40.dp),
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = if (isSelected) {
                                         MaterialTheme.colorScheme.primaryContainer
@@ -145,7 +152,7 @@ fun ArtistDetailScreen(
                     }
                     Text(
                         text = state.artistPage?.artist?.name ?: state.currentArtist,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(hyphens = Hyphens.Auto),
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -184,7 +191,7 @@ fun ArtistDetailScreen(
                 item(key = "artist_error") {
                     Text(
                         text = state.errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(hyphens = Hyphens.Auto),
                         color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
@@ -257,7 +264,13 @@ fun ArtistDetailScreen(
             // 热门歌曲（每页 5 首 + 显式点击加载更多，确保精选专辑与歌手简介始终容易滑动到达）
             if (state.topSongs.isNotEmpty()) {
                 item(key = "artist_top_hdr") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("热门歌曲 (${state.topSongs.size})", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -277,12 +290,12 @@ fun ArtistDetailScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Row(
@@ -298,7 +311,7 @@ fun ArtistDetailScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = song.name,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -321,27 +334,12 @@ fun ArtistDetailScreen(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 SongDownloadActionButton(
                                     activeDownload = activeDownload,
                                     isDownloaded = isDownloaded,
-                                    onDownload = { viewModel.downloadSong(hit) },
-                                    buttonSize = 30.dp
+                                    onDownload = { viewModel.downloadSong(hit) }
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                FilledIconButton(
-                                    onClick = {
-                                        viewModel.playSong(hit)
-                                        onPlayed()
-                                    },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.PlayArrow,
-                                        contentDescription = "播放",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
                             }
                             if (activeDownload != null) {
                                 WearDownloadLinearProgressBar(
@@ -355,13 +353,13 @@ fun ArtistDetailScreen(
 
                 if (state.hasMoreTopSongs) {
                     item(key = "artist_load_more") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (state.loadingMoreTopSongs) {
+                        if (state.loadingMoreTopSongs) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
                                     strokeWidth = 2.dp,
@@ -369,15 +367,17 @@ fun ArtistDetailScreen(
                                         indicatorColor = MaterialTheme.colorScheme.primary
                                     )
                                 )
-                            } else {
-                                OutlinedButton(
-                                    onClick = { viewModel.loadMoreTopSongs(onToast) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp)
-                                ) {
-                                    Text("点击加载更多 (5首)", style = MaterialTheme.typography.labelSmall)
-                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { viewModel.loadMoreTopSongs(onToast) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .transformedHeight(this, transformationSpec)
+                                    .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                                transformation = SurfaceTransformation(transformationSpec)
+                            ) {
+                                Text("点击加载更多 (5首)", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -390,7 +390,13 @@ fun ArtistDetailScreen(
                 ?: state.currentArtist
             if (albums.isNotEmpty()) {
                 item(key = "artist_albums_hdr") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("精选专辑 (${albums.size})", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -409,12 +415,12 @@ fun ArtistDetailScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -443,7 +449,7 @@ fun ArtistDetailScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = album.name,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -476,7 +482,13 @@ fun ArtistDetailScreen(
             val singles = state.artistPage?.singles.orEmpty()
             if (singles.isNotEmpty()) {
                 item(key = "artist_singles_hdr") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("单曲与 EP (${singles.size})", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -495,12 +507,12 @@ fun ArtistDetailScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -529,7 +541,7 @@ fun ArtistDetailScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = single.name,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -561,7 +573,13 @@ fun ArtistDetailScreen(
             // 资料库已有曲目（当目录热门为空时兜底展示）
             if (state.localSongs.isNotEmpty() && state.topSongs.isEmpty()) {
                 item(key = "artist_local_hdr") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("资料库曲目 (${state.localSongs.size})", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -581,12 +599,12 @@ fun ArtistDetailScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Row(
@@ -596,7 +614,7 @@ fun ArtistDetailScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = row.title,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -619,27 +637,12 @@ fun ArtistDetailScreen(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 SongDownloadActionButton(
                                     activeDownload = activeDownload,
                                     isDownloaded = isDownloaded,
-                                    onDownload = { viewModel.downloadSong(hit) },
-                                    buttonSize = 30.dp
+                                    onDownload = { viewModel.downloadSong(hit) }
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                FilledIconButton(
-                                    onClick = {
-                                        viewModel.playSong(hit)
-                                        onPlayed()
-                                    },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.PlayArrow,
-                                        contentDescription = "播放",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
                             }
                             if (activeDownload != null) {
                                 WearDownloadLinearProgressBar(
@@ -655,7 +658,13 @@ fun ArtistDetailScreen(
             // 歌手简介（已清理 HTML 标签与实体）
             if (state.cleanBio.isNotBlank()) {
                 item(key = "artist_bio_hdr") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("歌手简介", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -664,13 +673,14 @@ fun ArtistDetailScreen(
                         onClick = {},
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Text(
                             text = state.cleanBio,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(8.dp)
+                            style = MaterialTheme.typography.bodySmall.copy(hyphens = Hyphens.Auto),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -680,7 +690,13 @@ fun ArtistDetailScreen(
             val similar = state.artistPage?.similarArtists.orEmpty()
             if (similar.isNotEmpty()) {
                 item(key = "artist_sim_hdr") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("相似艺人", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -692,12 +708,12 @@ fun ArtistDetailScreen(
                         onClick = { onOpenSimilarArtist(simArtist.name, simArtist.id) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (simArtist.artworkUrl.isNotBlank()) {
@@ -713,7 +729,7 @@ fun ArtistDetailScreen(
                             }
                             Text(
                                 text = simArtist.name,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)

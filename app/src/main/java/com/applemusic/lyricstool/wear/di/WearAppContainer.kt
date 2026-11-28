@@ -9,6 +9,7 @@ import com.applemusic.lyricstool.data.QQMusicLyricsClient
 import com.applemusic.lyricstool.wear.EncryptedTokenStore
 import com.applemusic.lyricstool.wear.WearAppleApiTokenStore
 import com.applemusic.lyricstool.wear.WearMusicService
+import com.applemusic.lyricstool.wear.audio.WearAudioOutputManager
 import com.applemusic.lyricstool.wear.data.AlbumRepository
 import com.applemusic.lyricstool.wear.data.ArtistRepository
 import com.applemusic.lyricstool.wear.data.AuthRepository
@@ -19,13 +20,30 @@ import com.applemusic.lyricstool.wear.data.LyricsRepository
 import com.applemusic.lyricstool.wear.data.PlaybackRepository
 import com.applemusic.lyricstool.wear.data.RadioRepository
 import com.applemusic.lyricstool.wear.data.SleepTimerRepository
+import com.applemusic.lyricstool.wear.net.WearWifiNetworkManager
+import com.applemusic.lyricstool.wear.tile.WristAmPlaybackTileService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+
+enum class WearLaunchTarget {
+    NOW_PLAYING,
+    RADIO,
+    DOWNLOADS
+}
+
+data class WearLaunchCommand(
+    val target: WearLaunchTarget,
+    val autoResumePlayback: Boolean = false,
+    val id: Long = System.nanoTime()
+)
 
 /**
  * 轻量级手写依赖注入容器（Application 生命周期单例）：
- * 统一装配安全存储、网络客户端与全部数据仓库，避免在 Composable 内散落创建有状态对象。
+ * 统一装配安全存储、音频输出监测、高带宽 Wi-Fi 租约、网络客户端与全部数据仓库。
  */
 class WearAppContainer(context: Context) {
     val appContext: Context = context.applicationContext
@@ -35,6 +53,20 @@ class WearAppContainer(context: Context) {
     val appleLyricsClient: AppleLyricsClient = AppleLyricsClient(appContext, tokenStore)
     val qqMusicClient: QQMusicLyricsClient = QQMusicLyricsClient()
     val lyricsCache: LyricsCache = LyricsCache(appContext)
+    val audioOutputManager: WearAudioOutputManager = WearAudioOutputManager(appContext)
+    val wifiNetworkManager: WearWifiNetworkManager = WearWifiNetworkManager(appContext)
+
+    private val _launchCommands = MutableSharedFlow<WearLaunchCommand>(extraBufferCapacity = 8)
+    val launchCommands: SharedFlow<WearLaunchCommand> = _launchCommands.asSharedFlow()
+
+    fun emitLaunchCommand(target: WearLaunchTarget, autoResumePlayback: Boolean = false) {
+        _launchCommands.tryEmit(
+            WearLaunchCommand(
+                target = target,
+                autoResumePlayback = autoResumePlayback
+            )
+        )
+    }
 
     init {
         if (!MusicRepository.isInitialized()) {
@@ -79,7 +111,8 @@ class WearAppContainer(context: Context) {
     val downloadRepository: DownloadRepository = DownloadRepository(
         appContext = appContext,
         appScope = appScope,
-        lyricsCache = lyricsCache
+        lyricsCache = lyricsCache,
+        onDownloadsMutated = { WristAmPlaybackTileService.requestUpdate(appContext) }
     )
     val libraryRepository: LibraryRepository = LibraryRepository()
     val radioRepository: RadioRepository = RadioRepository(appContext)

@@ -13,8 +13,9 @@ android {
         applicationId = "com.kailian.wristam"
         minSdk = 30
         targetSdk = 35
-        versionCode = 20007
-        versionName = "2.0.7"
+        // 遵循 Wear OS 多 APK 唯一版本码规范：targetSdk(35) + 产品版本(20008) + 手表端后缀(01)
+        versionCode = 352000801
+        versionName = "2.0.8"
     }
 
     signingConfigs {
@@ -61,28 +62,41 @@ android {
 dependencies {
     implementation(project(":lyrics-core"))
     implementation(project(":shared"))
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity-compose:1.9.0")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-splashscreen:1.2.0")
+    implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-session:1.4.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
+    implementation("androidx.media3:media3-session:1.8.0")
+    implementation("androidx.media3:media3-ui:1.8.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
 
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation(platform("androidx.compose:compose-bom:2025.08.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+
     implementation("io.coil-kt:coil-compose:2.5.0")
-    implementation("androidx.wear.compose:compose-foundation:1.5.0-alpha08")
-    implementation("androidx.wear.compose:compose-material-core:1.5.0-alpha08")
-    implementation("androidx.wear.compose:compose-material3:1.0.0-alpha31")
-    implementation("androidx.wear.compose:compose-navigation:1.5.0-alpha08")
+    implementation("androidx.wear.compose:compose-foundation:1.6.1")
+    implementation("androidx.wear.compose:compose-material3:1.6.1")
+    implementation("androidx.wear.compose:compose-navigation:1.6.1")
+    implementation("androidx.wear.compose:compose-ui-tooling:1.6.1")
+    implementation("androidx.wear:wear:1.4.0")
+    implementation("androidx.wear:wear-input:1.2.0")
+    implementation("androidx.wear:wear-remote-interactions:1.2.0")
+    implementation("androidx.wear:wear-phone-interactions:1.1.1")
+    implementation("androidx.wear.tiles:tiles:1.5.0")
+    implementation("androidx.wear.protolayout:protolayout:1.3.0")
+    implementation("androidx.wear.protolayout:protolayout-material3:1.3.0")
     implementation("androidx.graphics:graphics-shapes:1.0.1")
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

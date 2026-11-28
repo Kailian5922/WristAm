@@ -3,8 +3,13 @@
     <uses-feature
         android:name="android.hardware.type.watch"
         android:required="true" />
+    <uses-feature
+        android:name="android.hardware.wifi"
+        android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -23,8 +28,12 @@
         <activity
             android:name="com.applemusic.lyricstool.wear.WearLyricsActivity"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher_app"
+            android:roundIcon="@mipmap/ic_launcher_app"
+            android:label="@string/app_name"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.LyricsWear">
+            android:taskAffinity="com.kailian.wristam.main"
+            android:theme="@style/Theme.LyricsWear.Starting">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -51,6 +60,20 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
+        </service>
+        <service
+            android:name="com.applemusic.lyricstool.wear.tile.WristAmPlaybackTileService"
+            android:description="@string/tile_playback_description"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_app"
+            android:label="@string/tile_playback_label"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/tile_playback_preview" />
         </service>
     </application>
 </manifest>

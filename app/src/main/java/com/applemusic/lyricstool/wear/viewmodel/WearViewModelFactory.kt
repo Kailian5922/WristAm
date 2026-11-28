@@ -22,7 +22,8 @@ class WearViewModelFactory(
             playbackRepository = container.playbackRepository,
             favoritesRepository = container.favoritesRepository,
             sleepTimerRepository = container.sleepTimerRepository,
-            downloadRepository = container.downloadRepository
+            downloadRepository = container.downloadRepository,
+            audioOutputManager = container.audioOutputManager
         ) as T
         LyricsViewModel::class.java -> LyricsViewModel(
             playbackRepository = container.playbackRepository,

@@ -6,4 +6,11 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- 遵循 Wear OS Jetpack SplashScreen 规范与 WO-V15：纯黑底 + 48dp 应用图标 -->
+    <style name="Theme.LyricsWear.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@android:color/black</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_screen</item>
+        <item name="postSplashScreenTheme">@style/Theme.LyricsWear</item>
+    </style>
 </resources>

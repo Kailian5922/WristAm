@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -37,6 +38,9 @@ import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.Text
 import com.applemusic.lyricstool.wear.data.ActiveDownload
 
+/**
+ * 列表页返回标题栏（遵循 Wear OS 无障碍规范 WO-V2：返回按钮触控目标 >= 40dp）。
+ */
 @Composable
 fun WearBackHeader(
     title: String,
@@ -51,7 +55,8 @@ fun WearBackHeader(
     ) {
         FilledTonalIconButton(
             onClick = onBack,
-            modifier = Modifier.size(36.dp)
+            shapes = IconButtonDefaults.animatedShapes(),
+            modifier = Modifier.size(40.dp)
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -62,7 +67,7 @@ fun WearBackHeader(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(hyphens = Hyphens.Auto),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -101,36 +106,40 @@ fun WearDownloadLinearProgressBar(
     }
 }
 
-/** 统一歌曲下载操作图标（未下载按钮 / 实时环形进度 / 已下载标识）。 */
+/**
+ * 统一歌曲下载操作图标（未下载按钮 / 实时环形进度 / 已下载标识）：
+ * 遵循 Wear OS 质量标准 WO-V2（触控目标 >= 40dp）与 WO-V14（字号 >= 10sp）。
+ */
 @Composable
 fun SongDownloadActionButton(
     activeDownload: ActiveDownload?,
     isDownloaded: Boolean,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
-    buttonSize: Dp = 32.dp
+    buttonSize: Dp = 40.dp
 ) {
+    val safeSize = buttonSize.coerceAtLeast(40.dp)
     if (activeDownload != null) {
         val percent = activeDownload.percent.coerceIn(0, 100)
         Box(
             modifier = modifier
-                .size(buttonSize)
+                .size(safeSize)
                 .clip(CircleShape)
                 .clickable(onClick = onDownload),
             contentAlignment = Alignment.Center
         ) {
             CircularProgressIndicator(
                 progress = { (percent / 100f).coerceIn(0.05f, 1f) },
-                modifier = Modifier.fillMaxSize(),
-                strokeWidth = 2.dp,
+                modifier = Modifier.size(34.dp),
+                strokeWidth = 2.5.dp,
                 colors = ProgressIndicatorDefaults.colors(
                     indicatorColor = MaterialTheme.colorScheme.primary
                 )
             )
             Text(
-                text = if (percent >= 100) "100" else "$percent%",
+                text = "$percent",
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 8.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = MaterialTheme.colorScheme.primary
@@ -139,7 +148,7 @@ fun SongDownloadActionButton(
     } else if (isDownloaded) {
         Box(
             modifier = modifier
-                .size(buttonSize)
+                .size(safeSize)
                 .clip(CircleShape)
                 .clickable(onClick = onDownload),
             contentAlignment = Alignment.Center
@@ -154,7 +163,8 @@ fun SongDownloadActionButton(
     } else {
         FilledTonalIconButton(
             onClick = onDownload,
-            modifier = modifier.size(buttonSize),
+            shapes = IconButtonDefaults.animatedShapes(),
+            modifier = modifier.size(safeSize),
             colors = IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = MaterialTheme.colorScheme.onSurface
@@ -163,7 +173,7 @@ fun SongDownloadActionButton(
             Icon(
                 imageVector = HorologistIcons.Download,
                 contentDescription = "下载",
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }

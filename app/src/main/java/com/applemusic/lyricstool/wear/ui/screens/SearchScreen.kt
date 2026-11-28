@@ -1,5 +1,11 @@
 package com.applemusic.lyricstool.wear.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,19 +24,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,21 +43,30 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import coil.compose.AsyncImage
 import com.applemusic.lyricstool.wear.data.containsSong
 import com.applemusic.lyricstool.wear.data.findFor
 import com.applemusic.lyricstool.wear.ui.components.SongDownloadActionButton
 import com.applemusic.lyricstool.wear.ui.components.WearBackHeader
 import com.applemusic.lyricstool.wear.ui.components.WearDownloadLinearProgressBar
+import com.applemusic.lyricstool.wear.ui.components.WearTextInputPill
 import com.applemusic.lyricstool.wear.viewmodel.SearchViewModel
 import com.applemusic.lyricstool.wear.viewmodel.SearchedAlbum
 
@@ -62,10 +76,28 @@ fun SearchScreen(
     onBack: () -> Unit,
     onPlayed: () -> Unit,
     onOpenArtist: (artistName: String, artistId: String) -> Unit,
-    onOpenAlbum: (SearchedAlbum) -> Unit
+    onOpenAlbum: (SearchedAlbum) -> Unit,
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            val spoken = activityResult.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                viewModel.onQueryChanged(spoken)
+                viewModel.performSearch()
+            }
+        }
+    }
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
@@ -79,29 +111,63 @@ fun SearchScreen(
                 WearBackHeader(title = "搜索", onBack = onBack)
             }
 
+            // 遵循 Wear OS 语音输入指南：手表上优先提供一键自由格式语音搜歌
+            item(key = "search_voice") {
+                Button(
+                    onClick = {
+                        val voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                            )
+                            putExtra(
+                                RecognizerIntent.EXTRA_PROMPT,
+                                if (state.searchByLyrics) "说出想找的歌词片段" else "说出歌名、歌手或专辑"
+                            )
+                        }
+                        try {
+                            voiceSearchLauncher.launch(voiceIntent)
+                        } catch (_: ActivityNotFoundException) {
+                            onToast("当前手表未安装系统语音识别服务，请使用下方键盘输入", true)
+                        }
+                    },
+                    enabled = !state.searching,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "语音搜索",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                ) {
+                    Text(
+                        text = if (state.searchByLyrics) "语音搜歌词" else "语音搜歌",
+                        maxLines = 1
+                    )
+                }
+            }
+
             item(key = "search_input") {
-                OutlinedTextField(
+                WearTextInputPill(
                     value = state.query,
                     onValueChange = viewModel::onQueryChanged,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (state.searchByLyrics) "输入歌词片段" else "歌名/歌手/专辑") },
+                    placeholder = if (state.searchByLyrics) "输入歌词片段" else "歌名/歌手/专辑",
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { viewModel.performSearch() }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = Color(0xFF444444),
-                        focusedContainerColor = Color(0xFF1E1E1E),
-                        unfocusedContainerColor = Color(0xFF1E1E1E)
-                    ),
-                    singleLine = true
+                    modifier = Modifier.padding(vertical = 3.dp)
                 )
             }
 
             item(key = "search_actions") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FilledTonalButton(
@@ -109,15 +175,16 @@ fun SearchScreen(
                         enabled = !state.searching && state.query.isNotBlank(),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (state.searching) "搜索中…" else "搜索")
+                        Text(if (state.searching) "搜索中…" else "搜索", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = viewModel::toggleSearchByLyrics,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = if (state.searchByLyrics) "搜歌词:开" else "搜歌词:关",
-                            style = MaterialTheme.typography.labelSmall
+                            text = if (state.searchByLyrics) "歌词:开" else "歌词:关",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
                         )
                     }
                 }
@@ -127,7 +194,7 @@ fun SearchScreen(
                 item(key = "search_status") {
                     Text(
                         text = state.status,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(hyphens = Hyphens.Auto),
                         color = if (state.status.contains("失败")) {
                             MaterialTheme.colorScheme.error
                         } else {
@@ -143,7 +210,13 @@ fun SearchScreen(
 
             if (!state.searchByLyrics && state.artists.isNotEmpty()) {
                 item(key = "search_artists_header") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("歌手", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -156,12 +229,12 @@ fun SearchScreen(
                         onClick = { onOpenArtist(artist.name, artist.id) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -190,7 +263,7 @@ fun SearchScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = artist.name,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleSmall.copy(hyphens = Hyphens.Auto),
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -217,7 +290,13 @@ fun SearchScreen(
 
             if (!state.searchByLyrics && state.albums.isNotEmpty()) {
                 item(key = "search_albums_header") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("专辑", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -230,12 +309,12 @@ fun SearchScreen(
                         onClick = { onOpenAlbum(album) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -264,7 +343,7 @@ fun SearchScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = album.name,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -298,7 +377,13 @@ fun SearchScreen(
                 (state.artists.isNotEmpty() || state.albums.isNotEmpty())
             ) {
                 item(key = "search_songs_header") {
-                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                    ListHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
                         Text("歌曲", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -318,12 +403,12 @@ fun SearchScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp)
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec)
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(
@@ -333,7 +418,7 @@ fun SearchScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = song.title,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -371,22 +456,9 @@ fun SearchScreen(
                             SongDownloadActionButton(
                                 activeDownload = activeDownload,
                                 isDownloaded = isDownloaded,
-                                onDownload = { viewModel.downloadSong(song) }
+                                onDownload = { viewModel.downloadSong(song) },
+                                buttonSize = 40.dp
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            FilledIconButton(
-                                onClick = {
-                                    viewModel.playSong(song)
-                                    onPlayed()
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = "播放",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                         if (activeDownload != null) {
                             WearDownloadLinearProgressBar(

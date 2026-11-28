@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -25,11 +26,15 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import com.applemusic.lyricstool.wear.data.containsSong
 import com.applemusic.lyricstool.wear.data.findFor
 import com.applemusic.lyricstool.wear.data.toSongHit
@@ -46,9 +51,21 @@ fun PlaylistDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     var visibleLimit by remember { mutableIntStateOf(20) }
 
-    ScreenScaffold(scrollState = listState) { contentPadding ->
+    ScreenScaffold(
+        scrollState = listState,
+        edgeButton = {
+            if (!state.isLoading && state.errorMessage == null && state.tracks.size > visibleLimit) {
+                EdgeButton(
+                    onClick = { visibleLimit += 25 }
+                ) {
+                    Text("更多 (${state.tracks.size - visibleLimit})")
+                }
+            }
+        }
+    ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
@@ -87,7 +104,7 @@ fun PlaylistDetailScreen(
                         ) {
                             Text(
                                 text = state.errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(hyphens = Hyphens.Auto),
                                 color = MaterialTheme.colorScheme.error,
                                 textAlign = TextAlign.Center
                             )
@@ -128,12 +145,12 @@ fun PlaylistDetailScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
+                                .transformedHeight(this, transformationSpec)
+                                .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                            transformation = SurfaceTransformation(transformationSpec)
                         ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Row(
@@ -143,7 +160,7 @@ fun PlaylistDetailScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = row.title,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -176,19 +193,6 @@ fun PlaylistDetailScreen(
                                         barHeight = 3.dp
                                     )
                                 }
-                            }
-                        }
-                    }
-
-                    if (state.tracks.size > visibleLimit) {
-                        item(key = "pld_more") {
-                            OutlinedButton(
-                                onClick = { visibleLimit += 25 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp)
-                            ) {
-                                Text("加载更多 (${state.tracks.size - visibleLimit})")
                             }
                         }
                     }

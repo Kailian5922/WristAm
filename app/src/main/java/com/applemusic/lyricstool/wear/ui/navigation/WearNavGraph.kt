@@ -17,17 +17,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.LocalAmbientModeManager
+import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
+import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.PagerScaffoldDefaults
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.currentBackStackEntryAsState
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.applemusic.lyricstool.wear.data.ArtistNameParser
 import com.applemusic.lyricstool.wear.di.WearAppContainer
+import com.applemusic.lyricstool.wear.di.WearLaunchTarget
 import com.applemusic.lyricstool.wear.ui.components.WearStatusToastOverlay
 import com.applemusic.lyricstool.wear.ui.screens.AlbumDetailScreen
 import com.applemusic.lyricstool.wear.ui.screens.ArtistDetailScreen
@@ -113,6 +119,30 @@ fun WearAppRoot(
         }
     }
 
+    // 响应表盘持续性活动点击（ACTION_OPEN_NOW_PLAYING）以及功能块（Tile）快捷直达指令
+    LaunchedEffect(container, navController, pagerState) {
+        container.launchCommands.collect { cmd ->
+            when (cmd.target) {
+                WearLaunchTarget.NOW_PLAYING -> {
+                    navController.popBackStack(WearRoutes.MAIN, inclusive = false)
+                    pagerState.scrollToPage(0)
+                }
+                WearLaunchTarget.RADIO -> {
+                    navController.popBackStack(WearRoutes.MAIN, inclusive = false)
+                    navController.navigate(WearRoutes.RADIO) {
+                        launchSingleTop = true
+                    }
+                }
+                WearLaunchTarget.DOWNLOADS -> {
+                    navController.popBackStack(WearRoutes.MAIN, inclusive = false)
+                    navController.navigate(WearRoutes.DOWNLOADS) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+        }
+    }
+
     val openArtistFlow: (String, String, String) -> Unit = remember(navController) {
         { rawArtist, songId, catalogId ->
             val split = ArtistNameParser.splitArtists(rawArtist)
@@ -141,7 +171,6 @@ fun WearAppRoot(
             Box(modifier = Modifier.fillMaxSize()) {
                 // SwipeDismissableNavHost 内部 BasicSwipeToDismissBox 会为每个目标页铺一层不透明底色，
                 // 因此背景必须渲染在每个 composable 目标内部（既不被遮挡，侧滑返回时也不会透底重影）。
-                // 同时通过 StateFlow / State 在目标内部读取，避免被 SwipeDismissableNavHost 记住的 builder 捕获旧值。
                 SwipeDismissableNavHost(
                     navController = navController,
                     startDestination = WearRoutes.MAIN,
@@ -170,36 +199,48 @@ fun WearAppRoot(
                                         modifier = Modifier.padding(bottom = 4.dp)
                                     )
                                 }
-                            ) { page ->
-                                when (page) {
-                                    0 -> PlayerScreen(
-                                        viewModel = playerViewModel,
-                                        isVisible = isPlayerVisible,
-                                        onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
-                                        onOpenArtist = openArtistFlow,
-                                        onOpenSleepTimer = {
-                                            navController.navigate(WearRoutes.SLEEP_TIMER) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onToast = appViewModel::showToast
+                            ) {
+                                HorizontalPager(
+                                    state = pagerState,
+                                    flingBehavior = PagerScaffoldDefaults.snapWithSpringFlingBehavior(
+                                        state = pagerState
                                     )
-                                    1 -> LyricsScreen(
-                                        viewModel = lyricsViewModel,
-                                        isVisible = isLyricsVisible
-                                    )
-                                    2 -> BrowseMenuScreen(
-                                        viewModel = browseViewModel,
-                                        onOpenRadio = { navController.navigate(WearRoutes.RADIO) },
-                                        onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
-                                        onOpenLibrarySongs = { navController.navigate(WearRoutes.LIBRARY_SONGS) },
-                                        onOpenPlaylists = { navController.navigate(WearRoutes.PLAYLISTS) },
-                                        onOpenSearch = { navController.navigate(WearRoutes.SEARCH) },
-                                        onOpenDownloads = { navController.navigate(WearRoutes.DOWNLOADS) },
-                                        onClearCache = appViewModel::clearTemporaryCache,
-                                        onSignOut = appViewModel::signOut,
-                                        onToast = appViewModel::showToast
-                                    )
+                                ) { page ->
+                                    AnimatedPage(
+                                        pageIndex = page,
+                                        pagerState = pagerState
+                                    ) {
+                                        when (page) {
+                                            0 -> PlayerScreen(
+                                                viewModel = playerViewModel,
+                                                isVisible = isPlayerVisible,
+                                                onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
+                                                onOpenArtist = openArtistFlow,
+                                                onOpenSleepTimer = {
+                                                    navController.navigate(WearRoutes.SLEEP_TIMER) {
+                                                        launchSingleTop = true
+                                                    }
+                                                },
+                                                onToast = appViewModel::showToast
+                                            )
+                                            1 -> LyricsScreen(
+                                                viewModel = lyricsViewModel,
+                                                isVisible = isLyricsVisible
+                                            )
+                                            2 -> BrowseMenuScreen(
+                                                viewModel = browseViewModel,
+                                                onOpenRadio = { navController.navigate(WearRoutes.RADIO) },
+                                                onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
+                                                onOpenLibrarySongs = { navController.navigate(WearRoutes.LIBRARY_SONGS) },
+                                                onOpenPlaylists = { navController.navigate(WearRoutes.PLAYLISTS) },
+                                                onOpenSearch = { navController.navigate(WearRoutes.SEARCH) },
+                                                onOpenDownloads = { navController.navigate(WearRoutes.DOWNLOADS) },
+                                                onClearCache = appViewModel::clearTemporaryCache,
+                                                onSignOut = appViewModel::signOut,
+                                                onToast = appViewModel::showToast
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -310,7 +351,8 @@ fun WearAppRoot(
                                             isLibrary = album.isLibrary
                                         )
                                     )
-                                }
+                                },
+                                onToast = appViewModel::showToast
                             )
                         }
                     }
@@ -550,10 +592,12 @@ private fun WearDestinationContainer(
     content: @Composable () -> Unit
 ) {
     val artworkUrl by artworkUrlFlow.collectAsStateWithLifecycle()
+    val isAmbient = LocalAmbientModeManager.current?.currentAmbientMode is AmbientMode.Ambient
     Box(modifier = Modifier.fillMaxSize()) {
         HorologistArtworkBackground(
             artworkUrl = artworkUrl,
-            scrimAlpha = scrimAlpha
+            scrimAlpha = scrimAlpha,
+            isAmbient = isAmbient
         )
         content()
     }

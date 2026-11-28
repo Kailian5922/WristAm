@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">WristAM</string>
+    <string name="tile_playback_label">WristAM 快捷播放</string>
+    <string name="tile_playback_description">一键继续播放、启动个性电台或打开离线歌曲</string>
 </resources>

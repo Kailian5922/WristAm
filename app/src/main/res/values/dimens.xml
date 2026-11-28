@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 遵循 Wear OS 启动画面质量标准 WO-V15：圆形图标居中 48dp -->
+    <dimen name="splash_screen_icon_size">48dp</dimen>
+</resources>

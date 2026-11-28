@@ -1,8 +1,11 @@
 package com.applemusic.lyricstool.wear.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.applemusic.lyricstool.data.SongHit
+import com.applemusic.lyricstool.wear.audio.WearAudioOutputManager
+import com.applemusic.lyricstool.wear.audio.WearAudioOutputState
 import com.applemusic.lyricstool.wear.data.ActiveDownload
 import com.applemusic.lyricstool.wear.data.DownloadRepository
 import com.applemusic.lyricstool.wear.data.FavoritesRepository
@@ -26,6 +29,8 @@ data class PlayerUiState(
     val isPlaying: Boolean = false,
     val isPreparing: Boolean = false,
     val preparingNote: String = "",
+    val playbackSuppressedForUnsuitableOutput: Boolean = false,
+    val audioOutput: WearAudioOutputState = WearAudioOutputState(),
     val durationMs: Long = 0L,
     val queueUris: List<String> = emptyList(),
     val currentQueueIndex: Int = -1,
@@ -41,14 +46,15 @@ class PlayerViewModel(
     private val playbackRepository: PlaybackRepository,
     private val favoritesRepository: FavoritesRepository,
     private val sleepTimerRepository: SleepTimerRepository,
-    private val downloadRepository: DownloadRepository
+    private val downloadRepository: DownloadRepository,
+    private val audioOutputManager: WearAudioOutputManager
 ) : ViewModel() {
 
     private val resolvedCatalogIds = MutableStateFlow<Map<String, String>>(emptyMap())
 
     val sleepTimerState: StateFlow<SleepTimerState> = sleepTimerRepository.state
 
-    val uiState: StateFlow<PlayerUiState> = combine(
+    private val basePlayerState = combine(
         playbackRepository.stateFlow,
         favoritesRepository.state,
         resolvedCatalogIds,
@@ -67,6 +73,7 @@ class PlayerViewModel(
             isPlaying = snap.isPlaying,
             isPreparing = snap.preparing,
             preparingNote = snap.preparingNote,
+            playbackSuppressedForUnsuitableOutput = snap.playbackSuppressedForUnsuitableOutput,
             durationMs = snap.durationMs,
             queueUris = snap.queue,
             currentQueueIndex = if (snap.playingIndex >= 0) snap.playingIndex else snap.queueIndex,
@@ -77,6 +84,13 @@ class PlayerViewModel(
             seekRevision = snap.seekRevision,
             sleepTimerEndElapsedMs = timerState.endElapsedRealtimeMs
         )
+    }
+
+    val uiState: StateFlow<PlayerUiState> = combine(
+        basePlayerState,
+        audioOutputManager.state
+    ) { base, audio ->
+        base.copy(audioOutput = audio)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUiState())
 
     init {
@@ -100,6 +114,13 @@ class PlayerViewModel(
 
     fun togglePlayPause() {
         playbackRepository.toggle()
+    }
+
+    fun openAudioOutputSelector(context: Context, onToast: (String, Boolean) -> Unit) {
+        val opened = WearAudioOutputManager.launchAudioOutputSelector(context)
+        if (!opened) {
+            onToast("无法打开蓝牙音频设置，请在手表系统设置中连接耳机", true)
+        }
     }
 
     fun next() {

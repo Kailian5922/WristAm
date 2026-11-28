@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,24 +28,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
-import androidx.wear.compose.material3.FilledIconButton
+import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.TransformationSpec
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
+import androidx.wear.compose.material3.rememberRevealState
 import com.applemusic.android.apple.AppleCache
 import com.applemusic.lyricstool.wear.ui.components.HorologistIcons
 import com.applemusic.lyricstool.wear.ui.components.WearBackHeader
@@ -61,6 +73,7 @@ fun DownloadsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     var pendingDelete by remember { mutableStateOf<AppleCache.Entry?>(null) }
 
     BackHandler(enabled = state.selectedArtist != null || state.selectedAlbum != null) {
@@ -96,10 +109,15 @@ fun DownloadsScreen(
             }
 
             if (state.selectedArtist == null && state.selectedAlbum == null) {
-                // 正在下载中的实时任务卡片（置顶展示，进入“已下载歌曲”即可一眼查看进度）
                 if (state.activeDownloads.isNotEmpty()) {
                     item(key = "dl_active_hdr") {
-                        ListHeader(modifier = Modifier.fillMaxWidth()) {
+                        ListHeader(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .transformedHeight(this, transformationSpec)
+                                .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                            transformation = SurfaceTransformation(transformationSpec)
+                        ) {
                             Text(
                                 "正在下载 (${state.activeDownloads.size})",
                                 style = MaterialTheme.typography.labelMedium,
@@ -115,12 +133,12 @@ fun DownloadsScreen(
                             onClick = {},
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
+                                .transformedHeight(this, transformationSpec)
+                                .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                            transformation = SurfaceTransformation(transformationSpec)
                         ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Row(
@@ -130,7 +148,7 @@ fun DownloadsScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = dl.song.title.ifBlank { "未知歌曲" },
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -145,10 +163,11 @@ fun DownloadsScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     FilledTonalIconButton(
                                         onClick = { viewModel.cancelDownload(dl.taskId) },
-                                        modifier = Modifier.size(28.dp),
+                                        shapes = IconButtonDefaults.animatedShapes(),
+                                        modifier = Modifier.size(40.dp),
                                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -157,7 +176,7 @@ fun DownloadsScreen(
                                         Icon(
                                             imageVector = Icons.Default.Close,
                                             contentDescription = "取消下载",
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -187,10 +206,15 @@ fun DownloadsScreen(
                     }
                 }
 
-                // 最近下载失败记录（支持一键重试或移除）
                 if (state.failedDownloads.isNotEmpty()) {
                     item(key = "dl_failed_hdr") {
-                        ListHeader(modifier = Modifier.fillMaxWidth()) {
+                        ListHeader(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .transformedHeight(this, transformationSpec)
+                                .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                            transformation = SurfaceTransformation(transformationSpec)
+                        ) {
                             Text(
                                 "下载失败 (${state.failedDownloads.size})",
                                 style = MaterialTheme.typography.labelMedium,
@@ -206,12 +230,12 @@ fun DownloadsScreen(
                             onClick = { viewModel.retryFailed(failed.taskId) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
+                                .transformedHeight(this, transformationSpec)
+                                .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                            transformation = SurfaceTransformation(transformationSpec)
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -232,7 +256,8 @@ fun DownloadsScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 FilledTonalIconButton(
                                     onClick = { viewModel.retryFailed(failed.taskId) },
-                                    modifier = Modifier.size(30.dp),
+                                    shapes = IconButtonDefaults.animatedShapes(),
+                                    modifier = Modifier.size(40.dp),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -241,13 +266,14 @@ fun DownloadsScreen(
                                     Icon(
                                         imageVector = Icons.Default.Refresh,
                                         contentDescription = "重试下载",
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(4.dp))
                                 FilledTonalIconButton(
                                     onClick = { viewModel.dismissFailed(failed.taskId) },
-                                    modifier = Modifier.size(28.dp),
+                                    shapes = IconButtonDefaults.animatedShapes(),
+                                    modifier = Modifier.size(40.dp),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -256,7 +282,7 @@ fun DownloadsScreen(
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "忽略失败记录",
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -284,7 +310,7 @@ fun DownloadsScreen(
                                     onClick = { viewModel.selectCategory(cat) },
                                     modifier = Modifier
                                         .padding(horizontal = 3.dp)
-                                        .height(30.dp),
+                                        .heightIn(min = 40.dp),
                                     colors = ButtonDefaults.filledTonalButtonColors(
                                         containerColor = if (isSelected) {
                                             MaterialTheme.colorScheme.primaryContainer
@@ -357,9 +383,11 @@ fun DownloadsScreen(
                             items = artistSongs,
                             key = { _, e -> "artist_song_${e.songId}" }
                         ) { _, entry ->
-                            DownloadedSongItem(
+                            DownloadedSongSwipeItem(
                                 entry = entry,
                                 formatSize = formatSize,
+                                isScrolling = listState.isScrollInProgress,
+                                transformationSpec = transformationSpec,
                                 onPlay = {
                                     viewModel.playEntry(entry)
                                     onPlayed()
@@ -388,9 +416,11 @@ fun DownloadsScreen(
                             items = albumSongs,
                             key = { _, e -> "album_song_${e.songId}" }
                         ) { _, entry ->
-                            DownloadedSongItem(
+                            DownloadedSongSwipeItem(
                                 entry = entry,
                                 formatSize = formatSize,
+                                isScrolling = listState.isScrollInProgress,
+                                transformationSpec = transformationSpec,
                                 onPlay = {
                                     viewModel.playEntry(entry)
                                     onPlayed()
@@ -409,12 +439,12 @@ fun DownloadsScreen(
                                 onClick = { viewModel.openArtist(artist) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
+                                    .transformedHeight(this, transformationSpec)
+                                    .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                                transformation = SurfaceTransformation(transformationSpec)
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
@@ -449,12 +479,12 @@ fun DownloadsScreen(
                                 onClick = { viewModel.openAlbum(album) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
+                                    .transformedHeight(this, transformationSpec)
+                                    .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
+                                transformation = SurfaceTransformation(transformationSpec)
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
@@ -493,9 +523,15 @@ fun DownloadsScreen(
                             )
                         }
                         item(key = "dl_all_summary") {
-                            ListHeader(modifier = Modifier.fillMaxWidth()) {
+                            ListHeader(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .transformedHeight(this, transformationSpec)
+                                    .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                                transformation = SurfaceTransformation(transformationSpec)
+                            ) {
                                 Text(
-                                    "全部离线 (${state.entries.size}首 · ${formatSize(state.totalBytes)})",
+                                    "全部离线 (${state.entries.size}首 · ${formatSize(state.totalBytes)}) · 左滑可删",
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -504,9 +540,11 @@ fun DownloadsScreen(
                             items = state.entries,
                             key = { _, e -> "all_song_${e.songId}" }
                         ) { _, entry ->
-                            DownloadedSongItem(
+                            DownloadedSongSwipeItem(
                                 entry = entry,
                                 formatSize = formatSize,
+                                isScrolling = listState.isScrollInProgress,
+                                transformationSpec = transformationSpec,
                                 onPlay = {
                                     viewModel.playEntry(entry)
                                     onPlayed()
@@ -584,63 +622,78 @@ private fun DownloadPlayButtonGroup(
     }
 }
 
+/**
+ * 遵循 Wear Compose Material 3 `SwipeToReveal` 列表最佳实践：
+ * - 左滑露出删除操作，滚动列表时自动重置为覆盖态；
+ * - 仅对 `SwipeToReveal` 容器应用 `transformedHeight`（不与内部 Card 双重转换）。
+ */
 @Composable
-private fun DownloadedSongItem(
+private fun TransformingLazyColumnItemScope.DownloadedSongSwipeItem(
     entry: AppleCache.Entry,
     formatSize: (Long) -> String,
+    isScrolling: Boolean,
+    transformationSpec: TransformationSpec,
     onPlay: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
-        onClick = onPlay,
+    val revealState = rememberRevealState()
+    LaunchedEffect(isScrolling) {
+        if (isScrolling && revealState.currentValue != RevealValue.Covered) {
+            revealState.animateTo(RevealValue.Covered)
+        }
+    }
+
+    SwipeToReveal(
+        revealState = revealState,
+        onSwipePrimaryAction = onDelete,
+        primaryAction = {
+            PrimaryActionButton(
+                onClick = onDelete,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "删除下载"
+                    )
+                },
+                text = { Text("删除") },
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError
+            )
+        },
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
+            .transformedHeight(this, transformationSpec)
+            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Card(
+            onClick = onPlay,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.title.ifBlank { "未知歌曲" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${entry.artist.ifBlank { "未知歌手" }} · ${formatSize(entry.size)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            FilledTonalIconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(32.dp),
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.error
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.title.ifBlank { "未知歌曲" },
+                        style = MaterialTheme.typography.bodyMedium.copy(hyphens = Hyphens.Auto),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${entry.artist.ifBlank { "未知歌手" }} · ${formatSize(entry.size)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
                 Icon(
-                    Icons.Default.Delete,
-                    contentDescription = "删除下载",
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            FilledIconButton(
-                onClick = onPlay,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    Icons.Default.PlayArrow,
+                    imageVector = Icons.Default.PlayArrow,
                     contentDescription = "播放",
-                    modifier = Modifier.size(18.dp)
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

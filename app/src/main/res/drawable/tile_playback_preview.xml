@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="227dp"
+    android:height="227dp"
+    android:viewportWidth="227"
+    android:viewportHeight="227">
+    <!-- 纯黑圆屏底（WO-V13 / WO-V10 功能块预览图） -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M113.5,0A113.5,113.5 0 1,0 113.5,227A113.5,113.5 0 1,0 113.5,0Z" />
+    <!-- 顶部品牌紫渐变点缀条 -->
+    <path
+        android:fillColor="#FF4F378B"
+        android:pathData="M78,34h71a8,8 0 0,1 0,16h-71a8,8 0 0,1 0,-16z" />
+    <!-- 主继续播放卡片 -->
+    <path
+        android:fillColor="#FF25232E"
+        android:pathData="M34,64h159a22,22 0 0,1 22,22v20a22,22 0 0,1 -22,22h-159a22,22 0 0,1 -22,-22v-20a22,22 0 0,1 22,-22z" />
+    <!-- 播放圆徽章 -->
+    <path
+        android:fillColor="#FFD0BCFF"
+        android:pathData="M56,96m-18,0a18,18 0 1,0 36,0a18,18 0 1,0 -36,0" />
+    <path
+        android:fillColor="#FF381E72"
+        android:pathData="M51,88L65,96L51,104Z" />
+    <!-- 歌曲名与歌手占位条 -->
+    <path
+        android:fillColor="#FFE6E1E5"
+        android:pathData="M86,86h94a4,4 0 0,1 0,8h-94a4,4 0 0,1 0,-8z" />
+    <path
+        android:fillColor="#FFCAC4D0"
+        android:pathData="M86,102h64a3.5,3.5 0 0,1 0,7h-64a3.5,3.5 0 0,1 0,-7z" />
+    <!-- 下方双快捷按钮（电台 / 离线） -->
+    <path
+        android:fillColor="#FF2E2B38"
+        android:pathData="M36,138h72a18,18 0 0,1 18,18v0a18,18 0 0,1 -18,18h-72a18,18 0 0,1 -18,-18v0a18,18 0 0,1 18,-18z" />
+    <path
+        android:fillColor="#FF2E2B38"
+        android:pathData="M119,138h72a18,18 0 0,1 18,18v0a18,18 0 0,1 -18,18h-72a18,18 0 0,1 -18,-18v0a18,18 0 0,1 18,-18z" />
+    <path
+        android:fillColor="#FFD0BCFF"
+        android:pathData="M52,152h40a4,4 0 0,1 0,8h-40a4,4 0 0,1 0,-8z" />
+    <path
+        android:fillColor="#FFD0BCFF"
+        android:pathData="M135,152h40a4,4 0 0,1 0,8h-40a4,4 0 0,1 0,-8z" />
+    <!-- 底部贴边主按钮 -->
+    <path
+        android:fillColor="#FFD0BCFF"
+        android:pathData="M68,186h91a16,16 0 0,1 0,32h-91a16,16 0 0,1 0,-32z" />
+    <path
+        android:fillColor="#FF381E72"
+        android:pathData="M96,198h35a4,4 0 0,1 0,8h-35a4,4 0 0,1 0,-8z" />
+</vector>

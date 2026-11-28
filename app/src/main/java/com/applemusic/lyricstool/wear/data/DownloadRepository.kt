@@ -10,10 +10,10 @@ import com.applemusic.android.player.PlaybackEngine
 import com.applemusic.android.util.Logx
 import com.applemusic.lyricstool.data.LyricsCache
 import com.applemusic.lyricstool.data.SongHit
+import com.applemusic.lyricstool.wear.work.SongDownloadWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -52,6 +52,13 @@ data class FailedDownload(
     val taskId: String = song.downloadCandidateIds().firstOrNull().orEmpty()
 )
 
+enum class DownloadOutcome {
+    SUCCEEDED,
+    CANCELLED,
+    RETRYABLE_FAILURE,
+    PERMANENT_FAILURE
+}
+
 sealed interface DownloadEvent {
     data class Started(val songTitle: String) : DownloadEvent
     data class AlreadyDownloading(val songTitle: String, val percent: Int) : DownloadEvent
@@ -87,8 +94,8 @@ data class DownloadState(
 }
 
 /**
- * 离线下载与缓存仓库（App 生命周期作用域）：
- * - 切离当前页不中断后台下载；
+ * 离线下载与缓存仓库（App 生命周期单例 + WorkManager 持久化执行）：
+ * - 通过 [SongDownloadWorker] 调度持久化离线下载（自动借用高带宽 Wi-Fi 并在结束后立即释放，抗 Doze/后台切出）；
  * - 使用 `AppleCache.ensure(..., pinOnComplete = true)` 直接落盘永久下载目录，避免先写缓存被误删；
  * - 通过全局 [events] 广播下载开始/完成/失败/取消事件，任意页面均可及时弹出状态提示；
  * - 清理临时缓存时自动保护当前正在播放歌曲、进行中下载与全部已下载歌曲及其离线歌词。
@@ -96,9 +103,9 @@ data class DownloadState(
 class DownloadRepository(
     private val appContext: Context,
     private val appScope: CoroutineScope,
-    private val lyricsCache: LyricsCache
+    private val lyricsCache: LyricsCache,
+    private val onDownloadsMutated: (() -> Unit)? = null
 ) {
-    private val activeJobs = ConcurrentHashMap<String, Job>()
     private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _state = MutableStateFlow(DownloadState())
@@ -131,6 +138,10 @@ class DownloadRepository(
                 downloadedIds = ids,
                 totalBytes = entries.sumOf { e -> e.size }
             )
+        }
+        try {
+            onDownloadsMutated?.invoke()
+        } catch (_: Throwable) {
         }
     }
 
@@ -170,7 +181,7 @@ class DownloadRepository(
                     cleanId to ActiveDownload(
                         song = song,
                         percent = 0,
-                        stageLabel = "准备中",
+                        stageLabel = "排队中",
                         taskId = cleanId
                     )
                 ),
@@ -178,83 +189,117 @@ class DownloadRepository(
             )
         }
         _events.tryEmit(DownloadEvent.Started(title))
+        SongDownloadWorker.enqueue(appContext, song, cleanId)
+    }
 
-        val job = appScope.launch(Dispatchers.IO) {
-            try {
-                // 先在 MusicRepository 登记元数据，便于离线列表补齐封面与时长
-                MusicRepository.registerTransient(listOf(song.toSongRow()))
-                val isLib = cleanId.startsWith("i.")
-                val meta = AppleCache.SongMetadata(
-                    title = title,
-                    artist = song.artist,
-                    album = song.album
+    /** 供 [SongDownloadWorker] 在后台协程中执行真实下载并同步回 UI 状态流。 */
+    internal suspend fun runDownloadTask(
+        song: SongHit,
+        taskId: String,
+        onProgressNotify: (percent: Int, stageLabel: String) -> Unit
+    ): DownloadOutcome {
+        val cleanId = taskId.removePrefix("apple:").trim()
+        val title = song.title.ifBlank { "未知歌曲" }
+        if (cleanId.isEmpty()) return DownloadOutcome.PERMANENT_FAILURE
+        if (cancelledIds.remove(cleanId)) {
+            _state.update { it.copy(activeDownloads = it.activeDownloads - cleanId) }
+            _events.tryEmit(DownloadEvent.Cancelled(title))
+            return DownloadOutcome.CANCELLED
+        }
+
+        // 若进程重启后由 WorkManager 恢复执行，补齐活跃任务状态
+        _state.update { cur ->
+            if (cur.activeDownloads.containsKey(cleanId)) cur
+            else cur.copy(
+                activeDownloads = cur.activeDownloads + (
+                    cleanId to ActiveDownload(
+                        song = song,
+                        percent = 0,
+                        stageLabel = "准备中",
+                        taskId = cleanId
+                    )
                 )
-                var lastReportedPercent = -1
-                var lastReportedStage: AppleDownloader.Stage? = null
-                runInterruptible(Dispatchers.IO) {
-                    MusicRepository.cache.ensure(
-                        songId = cleanId,
-                        isLibrary = isLib,
-                        onProgress = { stage, percent, _ ->
-                            if (stage == AppleDownloader.Stage.FAILED) return@ensure
-                            val stageLabel = when (stage) {
-                                AppleDownloader.Stage.RESOLVING -> "解析中"
-                                AppleDownloader.Stage.LICENSING -> "鉴权中"
-                                AppleDownloader.Stage.DOWNLOADING -> "下载中"
-                                AppleDownloader.Stage.DECRYPTING -> "解密中"
-                                AppleDownloader.Stage.WRITING -> "保存中"
-                                AppleDownloader.Stage.DONE -> "已完成"
-                                else -> "下载中"
-                            }
-                            if (percent != lastReportedPercent || stage != lastReportedStage) {
-                                lastReportedPercent = percent
-                                lastReportedStage = stage
-                                _state.update { cur ->
-                                    val prev = cur.activeDownloads[cleanId] ?: return@update cur
-                                    cur.copy(
-                                        activeDownloads = cur.activeDownloads + (
-                                            cleanId to prev.copy(
-                                                percent = percent.coerceIn(0, 100),
-                                                stageLabel = stageLabel
-                                            )
+            )
+        }
+
+        return try {
+            MusicRepository.registerTransient(listOf(song.toSongRow()))
+            val isLib = cleanId.startsWith("i.")
+            val meta = AppleCache.SongMetadata(
+                title = title,
+                artist = song.artist,
+                album = song.album
+            )
+            var lastReportedPercent = -1
+            var lastReportedStage: AppleDownloader.Stage? = null
+            runInterruptible(Dispatchers.IO) {
+                MusicRepository.cache.ensure(
+                    songId = cleanId,
+                    isLibrary = isLib,
+                    onProgress = { stage, percent, _ ->
+                        if (stage == AppleDownloader.Stage.FAILED) return@ensure
+                        val stageLabel = when (stage) {
+                            AppleDownloader.Stage.RESOLVING -> "解析中"
+                            AppleDownloader.Stage.LICENSING -> "鉴权中"
+                            AppleDownloader.Stage.DOWNLOADING -> "下载中"
+                            AppleDownloader.Stage.DECRYPTING -> "解密中"
+                            AppleDownloader.Stage.WRITING -> "保存中"
+                            AppleDownloader.Stage.DONE -> "已完成"
+                            else -> "下载中"
+                        }
+                        if (percent != lastReportedPercent || stage != lastReportedStage) {
+                            lastReportedPercent = percent
+                            lastReportedStage = stage
+                            val clamped = percent.coerceIn(0, 100)
+                            _state.update { cur ->
+                                val prev = cur.activeDownloads[cleanId] ?: return@update cur
+                                cur.copy(
+                                    activeDownloads = cur.activeDownloads + (
+                                        cleanId to prev.copy(
+                                            percent = clamped,
+                                            stageLabel = stageLabel
                                         )
                                     )
-                                }
+                                )
                             }
-                        },
-                        metadata = meta,
-                        pinOnComplete = true
+                            onProgressNotify(clamped, stageLabel)
+                        }
+                    },
+                    metadata = meta,
+                    pinOnComplete = true
+                )
+            }
+            reloadLocked()
+            _events.tryEmit(DownloadEvent.Succeeded(title))
+            DownloadOutcome.SUCCEEDED
+        } catch (ce: CancellationException) {
+            if (cancelledIds.remove(cleanId)) {
+                _events.tryEmit(DownloadEvent.Cancelled(title))
+            }
+            throw ce
+        } catch (e: Exception) {
+            if (cancelledIds.remove(cleanId) || e is InterruptedException || e.cause is InterruptedException) {
+                _events.tryEmit(DownloadEvent.Cancelled(title))
+                DownloadOutcome.CANCELLED
+            } else {
+                val reason = formatFailureReason(e)
+                Logx.w(TAG, "下载失败 ($cleanId): ${e.message}")
+                val isAuthError = e.message?.contains("HTTP 401") == true ||
+                    e.message?.contains("HTTP 403") == true
+                _state.update { cur ->
+                    cur.copy(
+                        failedDownloads = cur.failedDownloads + (
+                            cleanId to FailedDownload(song = song, reason = reason)
+                        )
                     )
                 }
-                reloadLocked()
-                _events.tryEmit(DownloadEvent.Succeeded(title))
-            } catch (ce: CancellationException) {
-                if (cancelledIds.remove(cleanId)) {
-                    _events.tryEmit(DownloadEvent.Cancelled(title))
-                }
-                throw ce
-            } catch (e: Exception) {
-                if (cancelledIds.remove(cleanId) || e is InterruptedException || e.cause is InterruptedException) {
-                    _events.tryEmit(DownloadEvent.Cancelled(title))
-                } else {
-                    val reason = formatFailureReason(e)
-                    Logx.w(TAG, "下载失败 ($cleanId): ${e.message}")
-                    _state.update { cur ->
-                        cur.copy(
-                            failedDownloads = cur.failedDownloads + (
-                                cleanId to FailedDownload(song = song, reason = reason)
-                            )
-                        )
-                    }
-                    _events.tryEmit(DownloadEvent.Failed(title, reason))
-                }
-            } finally {
-                activeJobs.remove(cleanId)
-                cancelledIds.remove(cleanId)
-                _state.update { it.copy(activeDownloads = it.activeDownloads - cleanId) }
+                _events.tryEmit(DownloadEvent.Failed(title, reason))
+                if (isAuthError) DownloadOutcome.PERMANENT_FAILURE else DownloadOutcome.RETRYABLE_FAILURE
             }
+        } finally {
+            cancelledIds.remove(cleanId)
+            _state.update { it.copy(activeDownloads = it.activeDownloads - cleanId) }
         }
-        activeJobs[cleanId] = job
     }
 
     fun cancelDownload(songId: String) {
@@ -262,12 +307,9 @@ class DownloadRepository(
         if (cleanId.isEmpty()) return
         val active = _state.value.activeDownloads[cleanId]
         cancelledIds.add(cleanId)
-        val job = activeJobs.remove(cleanId)
         _state.update { it.copy(activeDownloads = it.activeDownloads - cleanId) }
-        if (job != null) {
-            job.cancel()
-        } else if (active != null) {
-            cancelledIds.remove(cleanId)
+        SongDownloadWorker.cancel(appContext, cleanId)
+        if (active != null) {
             _events.tryEmit(DownloadEvent.Cancelled(active.song.title.ifBlank { "未知歌曲" }))
         }
     }

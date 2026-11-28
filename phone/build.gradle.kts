@@ -13,8 +13,9 @@ android {
         applicationId = "com.kailian.wristam"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20007
-        versionName = "2.0.7"
+        // 遵循 Wear OS 多 APK 唯一版本码规范：targetSdk(36) + 产品版本(20008) + 手机端后缀(02)
+        versionCode = 362000802
+        versionName = "2.0.8"
     }
 
     signingConfigs {
@@ -61,13 +62,13 @@ android {
 dependencies {
     implementation(project(":lyrics-core"))
     implementation(project(":shared"))
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity-compose:1.9.0")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
 
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation(platform("androidx.compose:compose-bom:2025.08.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
