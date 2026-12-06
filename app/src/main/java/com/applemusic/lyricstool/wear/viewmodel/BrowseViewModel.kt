@@ -59,12 +59,12 @@ class BrowseViewModel(
         downloadRepository.startDownload(song)
     }
 
-    fun syncLibrary(onToast: (String, Boolean) -> Unit) {
+    fun syncLibrary(onToast: (String, Boolean) -> Unit, force: Boolean = false) {
         if (uiState.value.syncing) return
         viewModelScope.launch {
-            val (ok, msg) = libraryRepository.syncAll()
+            val (ok, msg) = libraryRepository.syncAll(force = force)
             if (ok) {
-                onToast(msg.ifBlank { "全库同步完成" }, false)
+                onToast(msg.ifBlank { "资料库同步完成" }, false)
             } else {
                 onToast(msg.ifBlank { "同步失败" }, true)
             }

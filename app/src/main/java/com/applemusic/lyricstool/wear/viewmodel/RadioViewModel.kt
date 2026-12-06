@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class RadioUiState(
+    val recentStations: List<ShelfItem> = emptyList(),
     val recommendedStations: List<ShelfItem> = emptyList(),
     val presetStations: List<PresetStation> = RadioRepository.CorePresetStations,
     val loadingRecommendations: Boolean = false,
@@ -36,10 +37,13 @@ class RadioViewModel(
         radioRepository.activeStationIdFlow,
         startingStationId
     ) { rec, activeId, startingId ->
-        val recIds = rec.stations.mapTo(HashSet()) { it.id }
-        val presets = radioRepository.presetStations.filter { it.id !in recIds }
+        val recentIds = rec.recentStations.mapTo(HashSet()) { it.id }
+        val recFiltered = rec.stations.filter { it.id !in recentIds }
+        val shownIds = recentIds + recFiltered.map { it.id }
+        val presets = radioRepository.presetStations.filter { it.id !in shownIds }
         RadioUiState(
-            recommendedStations = rec.stations,
+            recentStations = rec.recentStations,
+            recommendedStations = recFiltered,
             presetStations = presets,
             loadingRecommendations = rec.loading,
             activeStationId = activeId,

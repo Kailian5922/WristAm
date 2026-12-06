@@ -5,7 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.applemusic.android.apple.AppleAlbum
 import com.applemusic.android.apple.AppleArtist
 import com.applemusic.android.apple.AppleLyricSearchHit
+import com.applemusic.android.apple.ApplePlaylist
 import com.applemusic.android.apple.AppleSearchResult
+import com.applemusic.android.apple.AppleSearchSuggestion
+import com.applemusic.android.apple.AppleStation
+import com.applemusic.android.apple.AppleTopResult
 import com.applemusic.android.apple.ArtistAliasTable
 import com.applemusic.android.apple.MusicRepository
 import com.applemusic.lyricstool.data.LyricSearchCandidate
@@ -14,6 +18,8 @@ import com.applemusic.lyricstool.data.SongHit
 import com.applemusic.lyricstool.wear.data.ActiveDownload
 import com.applemusic.lyricstool.wear.data.DownloadRepository
 import com.applemusic.lyricstool.wear.data.PlaybackRepository
+import com.applemusic.lyricstool.wear.data.RadioRepository
+import com.applemusic.lyricstool.wear.data.SearchHistoryStore
 import com.applemusic.lyricstool.wear.data.toSongHit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -53,11 +60,17 @@ data class SearchedAlbum(
 data class SearchUiState(
     val query: String = "",
     val searchByLyrics: Boolean = false,
+    val recentQueries: List<String> = emptyList(),
+    val suggestions: List<AppleSearchSuggestion> = emptyList(),
+    val topResults: List<AppleTopResult> = emptyList(),
     val artists: List<SearchedArtist> = emptyList(),
     val albums: List<SearchedAlbum> = emptyList(),
+    val playlists: List<ApplePlaylist> = emptyList(),
+    val stations: List<AppleStation> = emptyList(),
     val results: List<SongHit> = emptyList(),
     val lyricSnippets: Map<String, String> = emptyMap(),
     val searching: Boolean = false,
+    val startingStationId: String? = null,
     val status: String = "",
     val downloadedIds: Set<String> = emptySet(),
     val activeDownloads: Map<String, ActiveDownload> = emptyMap()
@@ -66,23 +79,33 @@ data class SearchUiState(
 class SearchViewModel(
     private val qqMusicClient: QQMusicLyricsClient,
     private val downloadRepository: DownloadRepository,
-    private val playbackRepository: PlaybackRepository
+    private val playbackRepository: PlaybackRepository,
+    private val radioRepository: RadioRepository,
+    private val searchHistoryStore: SearchHistoryStore
 ) : ViewModel() {
 
     private data class LocalSearchState(
         val query: String = "",
         val searchByLyrics: Boolean = false,
+        val suggestions: List<AppleSearchSuggestion> = emptyList(),
+        val topResults: List<AppleTopResult> = emptyList(),
         val artists: List<SearchedArtist> = emptyList(),
         val albums: List<SearchedAlbum> = emptyList(),
+        val playlists: List<ApplePlaylist> = emptyList(),
+        val stations: List<AppleStation> = emptyList(),
         val results: List<SongHit> = emptyList(),
         val lyricSnippets: Map<String, String> = emptyMap(),
         val searching: Boolean = false,
+        val startingStationId: String? = null,
         val status: String = ""
     )
 
     private data class CombinedSearchResult(
+        val topResults: List<AppleTopResult> = emptyList(),
         val artists: List<SearchedArtist>,
         val albums: List<SearchedAlbum>,
+        val playlists: List<ApplePlaylist> = emptyList(),
+        val stations: List<AppleStation> = emptyList(),
         val songs: List<SongHit>,
         val lyricSnippets: Map<String, String> = emptyMap(),
         val note: String
@@ -90,19 +113,27 @@ class SearchViewModel(
 
     private val localState = MutableStateFlow(LocalSearchState())
     private var searchJob: Job? = null
+    private var suggestJob: Job? = null
 
     val uiState: StateFlow<SearchUiState> = combine(
         localState,
-        downloadRepository.state
-    ) { local, dl ->
+        downloadRepository.state,
+        searchHistoryStore.history
+    ) { local, dl, history ->
         SearchUiState(
             query = local.query,
             searchByLyrics = local.searchByLyrics,
+            recentQueries = history,
+            suggestions = local.suggestions,
+            topResults = local.topResults,
             artists = local.artists,
             albums = local.albums,
+            playlists = local.playlists,
+            stations = local.stations,
             results = local.results,
             lyricSnippets = local.lyricSnippets,
             searching = local.searching,
+            startingStationId = local.startingStationId,
             status = local.status,
             downloadedIds = dl.downloadedIds,
             activeDownloads = dl.activeDownloads
@@ -110,26 +141,92 @@ class SearchViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUiState())
 
     fun onQueryChanged(value: String) {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
+            suggestJob?.cancel()
+            searchJob?.cancel()
+            localState.update {
+                it.copy(
+                    query = value,
+                    suggestions = emptyList(),
+                    topResults = emptyList(),
+                    artists = emptyList(),
+                    albums = emptyList(),
+                    playlists = emptyList(),
+                    stations = emptyList(),
+                    results = emptyList(),
+                    lyricSnippets = emptyMap(),
+                    searching = false,
+                    status = ""
+                )
+            }
+            return
+        }
         localState.update { it.copy(query = value) }
+        val canSuggest = trimmed.length >= 2 || (trimmed.length == 1 && trimmed[0].code >= 0x2E80)
+        if (localState.value.searchByLyrics || !canSuggest) {
+            suggestJob?.cancel()
+            localState.update { it.copy(suggestions = emptyList()) }
+            return
+        }
+        suggestJob?.cancel()
+        suggestJob = viewModelScope.launch {
+            delay(SUGGEST_DEBOUNCE_MS)
+            val list = withContext(Dispatchers.IO) {
+                if (!MusicRepository.isInitialized() || !MusicRepository.api.isAuthorized()) {
+                    emptyList()
+                } else {
+                    MusicRepository.api.getSearchSuggestions(trimmed, limit = 5).also { sugs ->
+                        val plList = sugs.mapNotNull { it.topResult?.playlist }
+                        if (plList.isNotEmpty()) {
+                            MusicRepository.registerTransientPlaylists(plList)
+                        }
+                    }
+                }
+            }
+            if (localState.value.query.trim() == trimmed && !localState.value.searching) {
+                localState.update { it.copy(suggestions = list) }
+            }
+        }
     }
 
     fun toggleSearchByLyrics() {
+        suggestJob?.cancel()
         localState.update {
             it.copy(
                 searchByLyrics = !it.searchByLyrics,
+                suggestions = emptyList(),
                 status = "",
                 lyricSnippets = emptyMap()
             )
         }
     }
 
+    fun searchTerm(term: String) {
+        val clean = term.trim()
+        if (clean.isEmpty()) return
+        localState.update { it.copy(query = clean, suggestions = emptyList()) }
+        performSearch()
+    }
+
+    fun removeHistory(term: String) {
+        searchHistoryStore.remove(term)
+    }
+
+    fun clearHistory() {
+        searchHistoryStore.clear()
+    }
+
     fun performSearch() {
         val trimmed = localState.value.query.trim()
         if (trimmed.isEmpty()) return
 
+        suggestJob?.cancel()
         searchJob?.cancel()
+        searchHistoryStore.record(trimmed)
+
         val byLyrics = localState.value.searchByLyrics
-        localState.update { it.copy(searching = true, status = "") }
+        localState.update { it.copy(searching = true, suggestions = emptyList(), status = "") }
 
         searchJob = viewModelScope.launch {
             try {
@@ -140,17 +237,25 @@ class SearchViewModel(
                         searchCombinedWithOfflineFallback(trimmed)
                     }
                 }
+                val hasAny = combined.topResults.isNotEmpty() ||
+                    combined.artists.isNotEmpty() ||
+                    combined.albums.isNotEmpty() ||
+                    combined.playlists.isNotEmpty() ||
+                    combined.stations.isNotEmpty() ||
+                    combined.songs.isNotEmpty()
                 val statusMsg = when {
-                    combined.artists.isEmpty() && combined.albums.isEmpty() && combined.songs.isEmpty() ->
-                        combined.note.ifBlank {
-                            if (byLyrics) "没有找到匹配歌曲" else "没有找到匹配歌手、专辑或歌曲"
-                        }
+                    !hasAny -> combined.note.ifBlank {
+                        if (byLyrics) "没有找到匹配歌曲" else "没有找到匹配歌手、专辑、歌单或歌曲"
+                    }
                     else -> combined.note
                 }
                 localState.update {
                     it.copy(
+                        topResults = combined.topResults,
                         artists = combined.artists,
                         albums = combined.albums,
+                        playlists = combined.playlists,
+                        stations = combined.stations,
                         results = combined.songs,
                         lyricSnippets = combined.lyricSnippets,
                         searching = false,
@@ -372,6 +477,24 @@ class SearchViewModel(
             localAlbums = localResult.albums
         )
 
+        // 合并目录歌单与本地歌单，并登记临时元数据确保点进歌单详情页有标题
+        val mergedPlaylists = ArrayList<ApplePlaylist>()
+        val seenPlIds = HashSet<String>()
+        for (p in localResult.playlists) {
+            if (p.id.isNotBlank() && seenPlIds.add(p.id)) mergedPlaylists.add(p)
+        }
+        for (p in catalogResult?.playlists.orEmpty()) {
+            if (p.id.isNotBlank() && seenPlIds.add(p.id)) mergedPlaylists.add(p)
+            if (mergedPlaylists.size >= MAX_PLAYLISTS) break
+        }
+        val topResults = catalogResult?.topResults.orEmpty().take(MAX_TOP_RESULTS)
+        val allTransientPlaylists = mergedPlaylists + topResults.mapNotNull { it.playlist }
+        if (allTransientPlaylists.isNotEmpty()) {
+            MusicRepository.registerTransientPlaylists(allTransientPlaylists)
+        }
+
+        val mergedStations = catalogResult?.stations.orEmpty().take(MAX_STATIONS)
+
         val mergedSongs = ArrayList<SongHit>()
         val seenIds = HashSet<String>()
         val seenSignatures = HashSet<String>()
@@ -395,7 +518,12 @@ class SearchViewModel(
         for (s in localResult.songs) addIfUnique(s.toSongHit())
         for (s in catalogResult?.songs.orEmpty()) addIfUnique(s.toSongHit())
 
-        val hasAnyMatch = mergedArtists.isNotEmpty() || mergedAlbums.isNotEmpty() || mergedSongs.isNotEmpty()
+        val hasAnyMatch = topResults.isNotEmpty() ||
+            mergedArtists.isNotEmpty() ||
+            mergedAlbums.isNotEmpty() ||
+            mergedPlaylists.isNotEmpty() ||
+            mergedStations.isNotEmpty() ||
+            mergedSongs.isNotEmpty()
         val note = when {
             catalogError != null && hasAnyMatch ->
                 "网络异常，已展示本地资料库匹配"
@@ -404,8 +532,11 @@ class SearchViewModel(
             else -> ""
         }
         return CombinedSearchResult(
+            topResults = topResults,
             artists = mergedArtists,
             albums = mergedAlbums,
+            playlists = mergedPlaylists,
+            stations = mergedStations,
             songs = mergedSongs,
             note = note
         )
@@ -534,12 +665,40 @@ class SearchViewModel(
         playbackRepository.playSongs(listOf(song), 0)
     }
 
+    fun playNext(song: SongHit, onToast: (String, Boolean) -> Unit) {
+        if (playbackRepository.playNext(song)) {
+            onToast("已添加到下一首播放", false)
+        }
+    }
+
+    fun startStation(station: AppleStation, onPlayed: () -> Unit, onToast: (String, Boolean) -> Unit) {
+        if (station.id.isBlank() || localState.value.startingStationId != null) return
+        localState.update { it.copy(startingStationId = station.id) }
+        viewModelScope.launch {
+            val res = radioRepository.startStation(station.id)
+            localState.update { it.copy(startingStationId = null) }
+            res.fold(
+                onSuccess = {
+                    onToast("已启动「${station.name}」", false)
+                    onPlayed()
+                },
+                onFailure = { e ->
+                    onToast("启动电台失败：${e.message ?: "网络异常"}", true)
+                }
+            )
+        }
+    }
+
     fun downloadSong(song: SongHit) {
         downloadRepository.startDownload(song)
     }
 
     private companion object {
+        const val SUGGEST_DEBOUNCE_MS = 300L
+        const val MAX_TOP_RESULTS = 2
         const val MAX_EXACT_ARTISTS = 3
         const val MAX_ALBUMS = 6
+        const val MAX_PLAYLISTS = 6
+        const val MAX_STATIONS = 4
     }
 }

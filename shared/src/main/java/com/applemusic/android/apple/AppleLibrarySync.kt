@@ -232,7 +232,7 @@ object AppleLibrarySync {
         var offset = 0
         var page: PageResult<AppleSong>
         try {
-            page = api.getPlaylistTracks(playlistId, PAGE, offset)
+            page = api.getAnyPlaylistTracks(playlistId, PAGE, offset)
         } catch (e: Throwable) {
             val msg = e.message ?: ""
             if (msg.contains("404")) {
@@ -252,7 +252,7 @@ object AppleLibrarySync {
             offset += page.items.size
             if (page.next.isBlank() || page.items.size < PAGE) break
             page = try {
-                api.getPlaylistTracks(playlistId, PAGE, offset)
+                api.getAnyPlaylistTracks(playlistId, PAGE, offset)
             } catch (e: Throwable) {
                 if (e.message?.contains("404") == true) break
                 throw e
@@ -269,12 +269,14 @@ object AppleLibrarySync {
         var playlistTracks = HashMap<String, List<String>>()
         var avatars = HashMap<String, String>()
         var syncedAt = 0L
+        var libraryFingerprint = ""
     }
 
     /** 原子落盘 library.json（tmp + fsync + renameTo），避免并发写或强杀导致快照损坏。 */
     fun save(file: File, snap: Snapshot) {
         val root = JSONObject()
         root.put("syncedAt", snap.syncedAt)
+        root.put("libraryFingerprint", snap.libraryFingerprint)
         val songsArr = JSONArray()
         for (s in snap.songs) songsArr.put(s.toJson())
         root.put("songs", songsArr)
@@ -312,6 +314,7 @@ object AppleLibrarySync {
             val root = JSONObject(file.readText())
             val snap = Snapshot()
             snap.syncedAt = root.optLong("syncedAt", 0)
+            snap.libraryFingerprint = root.optString("libraryFingerprint", "")
             val songsArr = root.optJSONArray("songs") ?: JSONArray()
             for (i in 0 until songsArr.length()) {
                 val obj = songsArr.optJSONObject(i) ?: continue

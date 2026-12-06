@@ -15,15 +15,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.MaterialTheme
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.applemusic.android.apple.PlaybackPreferences
+import com.applemusic.android.sys.PowerMonitor
 
 /**
- * 动态高斯柔化专辑封面背景（遵循 Google Horologist 规范）：
- * - 48x48 低分辨率硬件纹理采样 + GPU 双线性插值自然柔化（零高斯着色器开销）；
- * - 径向暗角渐变融入圆形表圈；
+ * 动态高斯柔化专辑封面背景（遵循 Google Horologist 规范 + 功耗/温升自适应降级）：
+ * - 正常模式下采用 48x48 低分辨率硬件纹理采样 + GPU 双线性插值自然柔化（零高斯着色器开销）；
+ * - 当省电模式/手表高温节流或用户开启精简动效时，自动降级为纯色径向微光渐变以省电降温；
  * - 支持歌词页柔和暗化遮罩 [scrimAlpha]，让强调色逐字歌词在亮色封面上依然通透易读。
  */
 @Composable
@@ -33,6 +36,28 @@ fun HorologistArtworkBackground(
     colorScheme: ColorScheme = MaterialTheme.colorScheme,
     scrimAlpha: Float = 0f
 ) {
+    val powerState by PowerMonitor.state.collectAsStateWithLifecycle()
+    val prefsState by PlaybackPreferences.state.collectAsStateWithLifecycle()
+    val reduceEffects = when (prefsState.reduceEffectsMode) {
+        PlaybackPreferences.ReduceEffectsMode.ON -> true
+        PlaybackPreferences.ReduceEffectsMode.OFF -> false
+        PlaybackPreferences.ReduceEffectsMode.AUTO -> powerState.autoReduceEffects
+    }
+
+    if (reduceEffects) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        0.0f to colorScheme.primaryContainer.copy(alpha = 0.24f),
+                        1.0f to colorScheme.background
+                    )
+                )
+        )
+        return
+    }
+
     val context = LocalContext.current
     val imageRequest = remember(artworkUrl) {
         if (artworkUrl.isNullOrBlank()) null

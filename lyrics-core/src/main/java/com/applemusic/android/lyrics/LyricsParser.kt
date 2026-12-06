@@ -27,6 +27,8 @@ class LyricLine(
     val translation: String? = null,
     /** Apple TTML 行标识，可用于关联独立返回的译文。 */
     val key: String? = null,
+    /** Apple TTML 提供的罗马音/音译（x-roman / transliteration）；没有时为空。 */
+    val romanization: String? = null,
     internal val isTranslationParagraph: Boolean = false,
     internal val agentId: String? = null
 ) {
@@ -70,7 +72,9 @@ class Lyrics(
     /** 是否带时间轴（false = 纯文本，只能整段展示）。 */
     val synced: Boolean,
     /** Apple 的 data[0].type，例如 syllable-lyrics / lyrics。 */
-    val kind: String = ""
+    val kind: String = "",
+    /** 纯音乐标记（无歌词内容时可用于友好提示）。 */
+    val isInstrumental: Boolean = false
 ) {
     /** 二分找出 [ms] 时刻应该高亮哪一行；没有匹配返回 -1。 */
     fun indexAt(ms: Long): Int {
@@ -95,6 +99,12 @@ class Lyrics(
 
     /** 逐字片段总数。 */
     fun wordCount(): Int = lines.sumOf { it.words.size }
+
+    /** 是否包含任意译文行。 */
+    fun hasTranslation(): Boolean = lines.any { !it.translation.isNullOrBlank() }
+
+    /** 是否包含任意罗马音/音译行。 */
+    fun hasRomanization(): Boolean = lines.any { !it.romanization.isNullOrBlank() }
 }
 
 /**
@@ -135,6 +145,7 @@ object LyricsParser {
         val ttml: String
         val plain: String
         val kind: String
+        val isInstrumental: Boolean
         try {
             val data = JSONObject(json).optJSONArray("data")
             if (data == null || data.length() == 0) return null
@@ -145,6 +156,7 @@ object LyricsParser {
                 .takeIf { it.isNotBlank() }
                 ?: attrs.optString("ttml", "")
             plain = attrs.optString("lyrics", "")
+            isInstrumental = attrs.optBoolean("isInstrumental", false)
         } catch (_: Throwable) {
             return null
         }
@@ -154,6 +166,9 @@ object LyricsParser {
         }
         if (plain.isNotEmpty()) {
             return parsePlain(plain, kind)
+        }
+        if (isInstrumental) {
+            return Lyrics(emptyList(), synced = false, kind = kind, isInstrumental = true)
         }
         return null
     }
@@ -170,6 +185,7 @@ object LyricsParser {
         val translationAgents = HashSet<String>()
         val metadataTranslations = LinkedHashMap<String, String>()
         val metadataTranslationScores = HashMap<String, Int>()
+        val metadataRomanizations = LinkedHashMap<String, String>()
 
         var tickRate = 1000.0
         var frameRate = 30.0
@@ -181,6 +197,7 @@ object LyricsParser {
             parser.setInput(StringReader(ttml))
 
             var inTranslationBlock = false
+            var inTransliterationBlock = false
             var currentTranslationScore = 0
             var currentTextForKey: String? = null
             val currentMetadataText = StringBuilder()
@@ -197,6 +214,7 @@ object LyricsParser {
             val bgText = StringBuilder()
             val bgWords = ArrayList<LyricWord>()
             val inlineTransText = StringBuilder()
+            val inlineRomanText = StringBuilder()
             val spanStack = ArrayList<SpanFrame>()
 
             var eventType = parser.eventType
@@ -229,8 +247,12 @@ object LyricsParser {
                                 }
                             }
 
+                            "transliteration" -> {
+                                inTransliterationBlock = true
+                            }
+
                             "text" -> {
-                                if (inTranslationBlock) {
+                                if (inTranslationBlock || inTransliterationBlock) {
                                     currentTextForKey = attrValue(parser, "for")
                                     currentMetadataText.setLength(0)
                                 }
@@ -262,6 +284,7 @@ object LyricsParser {
                                     bgText.setLength(0)
                                     bgWords.clear()
                                     inlineTransText.setLength(0)
+                                    inlineRomanText.setLength(0)
                                     spanStack.clear()
                                 }
                             }
@@ -314,11 +337,11 @@ object LyricsParser {
                                     val frame = spanStack.lastOrNull()
                                     when {
                                         frame?.isTranslation == true -> appendNormalizedSpace(inlineTransText)
-                                        frame?.isRoman == true -> Unit
+                                        frame?.isRoman == true -> appendNormalizedSpace(inlineRomanText)
                                         frame?.isBg == true -> appendNormalizedSpace(bgText)
                                         else -> appendNormalizedSpace(mainText)
                                     }
-                                } else if (inTranslationBlock && currentTextForKey != null) {
+                                } else if ((inTranslationBlock || inTransliterationBlock) && currentTextForKey != null) {
                                     appendNormalizedSpace(currentMetadataText)
                                 }
                             }
@@ -332,11 +355,11 @@ object LyricsParser {
                                 val frame = spanStack.lastOrNull()
                                 when {
                                     frame?.isTranslation == true -> appendNormalizedText(inlineTransText, raw)
-                                    frame?.isRoman == true -> Unit
+                                    frame?.isRoman == true -> appendNormalizedText(inlineRomanText, raw)
                                     frame?.isBg == true -> appendNormalizedText(bgText, raw)
                                     else -> appendNormalizedText(mainText, raw)
                                 }
-                            } else if (inTranslationBlock && currentTextForKey != null) {
+                            } else if ((inTranslationBlock || inTransliterationBlock) && currentTextForKey != null) {
                                 appendNormalizedText(currentMetadataText, raw)
                             }
                         }
@@ -351,6 +374,11 @@ object LyricsParser {
                                 currentTextForKey = null
                             }
 
+                            "transliteration" -> {
+                                inTransliterationBlock = false
+                                currentTextForKey = null
+                            }
+
                             "text" -> {
                                 val key = currentTextForKey
                                 if (inTranslationBlock && !key.isNullOrBlank()) {
@@ -359,6 +387,11 @@ object LyricsParser {
                                     if (value.isNotBlank() && currentTranslationScore >= prevScore) {
                                         metadataTranslations[key] = value
                                         metadataTranslationScores[key] = currentTranslationScore
+                                    }
+                                } else if (inTransliterationBlock && !key.isNullOrBlank()) {
+                                    val value = currentMetadataText.toString().trim()
+                                    if (value.isNotBlank() && !metadataRomanizations.containsKey(key)) {
+                                        metadataRomanizations[key] = value
                                     }
                                 }
                                 currentTextForKey = null
@@ -398,6 +431,7 @@ object LyricsParser {
                                     val rawWords = if (useBgFallback) bgWords else mainWords
                                     val normalizedWords = normalizeWords(rawWords, leadingTrim, trimmedText.length)
                                     val inlineTrans = inlineTransText.toString().trim().ifBlank { null }
+                                    val inlineRoman = inlineRomanText.toString().trim().ifBlank { null }
 
                                     paragraphs.add(
                                         LyricLine(
@@ -407,6 +441,7 @@ object LyricsParser {
                                             words = normalizedWords,
                                             translation = inlineTrans,
                                             key = pKey,
+                                            romanization = inlineRoman,
                                             isTranslationParagraph = pIsTranslation,
                                             agentId = pAgent
                                         )
@@ -475,7 +510,10 @@ object LyricsParser {
                     }
                     if (idx >= 0) unmatchedTranslations.removeAt(idx).text else null
                 }
-            if (resolvedTranslation == line.translation) {
+            val existingRoman = line.romanization?.takeIf { it.isNotBlank() && it != line.text }
+            val resolvedRoman = existingRoman
+                ?: line.key?.let(metadataRomanizations::get)?.takeIf { it != line.text }
+            if (resolvedTranslation == line.translation && resolvedRoman == line.romanization) {
                 line
             } else {
                 LyricLine(
@@ -485,6 +523,7 @@ object LyricsParser {
                     words = line.words,
                     translation = resolvedTranslation,
                     key = line.key,
+                    romanization = resolvedRoman,
                     agentId = line.agentId
                 )
             }
@@ -496,7 +535,7 @@ object LyricsParser {
     }
 
     /**
-     * 将 Apple 单独 `/lyrics` 接口返回的译文合并到逐字歌词资源中。
+     * 将 Apple 单独 `/lyrics` 接口返回的译文与罗马音合并到逐字歌词资源中。
      */
     fun mergeTranslations(
         original: Lyrics,
@@ -517,41 +556,79 @@ object LyricsParser {
 
         val parsed = parseTtml(ttml, preferredLocale = preferredLocale) ?: return original
         val translationByKey = HashMap<String, String>()
+        val romanByKey = HashMap<String, String>()
         val candidates = ArrayList<LyricLine>()
+        val romanCandidates = ArrayList<LyricLine>()
         for (line in parsed.lines) {
-            val trans = line.translation?.takeIf { it.isNotBlank() } ?: continue
-            if (!line.key.isNullOrBlank()) translationByKey[line.key] = trans
-            candidates.add(LyricLine(line.startMs, line.endMs, trans, key = line.key))
+            val trans = line.translation?.takeIf { it.isNotBlank() }
+            if (trans != null) {
+                if (!line.key.isNullOrBlank()) translationByKey[line.key] = trans
+                candidates.add(LyricLine(line.startMs, line.endMs, trans, key = line.key))
+            }
+            val roman = line.romanization?.takeIf { it.isNotBlank() }
+            if (roman != null) {
+                if (!line.key.isNullOrBlank()) romanByKey[line.key] = roman
+                romanCandidates.add(LyricLine(line.startMs, line.endMs, roman, key = line.key))
+            }
         }
-        if (translationByKey.isEmpty() && candidates.isEmpty()) {
+        if (translationByKey.isEmpty() && candidates.isEmpty() &&
+            romanByKey.isEmpty() && romanCandidates.isEmpty()
+        ) {
             return original
         }
 
         val usedCandidates = BooleanArray(candidates.size)
+        val usedRomanCandidates = BooleanArray(romanCandidates.size)
         val merged = original.lines.map { line ->
-            if (!line.translation.isNullOrBlank()) return@map line
-            val byKey = line.key?.let(translationByKey::get)?.takeIf { it != line.text }
-            val resolved = byKey ?: run {
-                var bestIdx = -1
-                var bestDiff = Long.MAX_VALUE
-                for (i in candidates.indices) {
-                    if (usedCandidates[i]) continue
-                    val cand = candidates[i]
-                    if (cand.text == line.text) continue
-                    val diff = abs(cand.startMs - line.startMs)
-                    if (diff <= 1_500L && diff < bestDiff) {
-                        bestDiff = diff
-                        bestIdx = i
+            val resolvedTrans = if (!line.translation.isNullOrBlank()) {
+                line.translation
+            } else {
+                line.key?.let(translationByKey::get)?.takeIf { it != line.text } ?: run {
+                    var bestIdx = -1
+                    var bestDiff = Long.MAX_VALUE
+                    for (i in candidates.indices) {
+                        if (usedCandidates[i]) continue
+                        val cand = candidates[i]
+                        if (cand.text == line.text) continue
+                        val diff = abs(cand.startMs - line.startMs)
+                        if (diff <= 1_500L && diff < bestDiff) {
+                            bestDiff = diff
+                            bestIdx = i
+                        }
+                    }
+                    if (bestIdx >= 0) {
+                        usedCandidates[bestIdx] = true
+                        candidates[bestIdx].text
+                    } else {
+                        null
                     }
                 }
-                if (bestIdx >= 0) {
-                    usedCandidates[bestIdx] = true
-                    candidates[bestIdx].text
-                } else {
-                    null
+            }
+            val resolvedRoman = if (!line.romanization.isNullOrBlank()) {
+                line.romanization
+            } else {
+                line.key?.let(romanByKey::get)?.takeIf { it != line.text } ?: run {
+                    var bestIdx = -1
+                    var bestDiff = Long.MAX_VALUE
+                    for (i in romanCandidates.indices) {
+                        if (usedRomanCandidates[i]) continue
+                        val cand = romanCandidates[i]
+                        if (cand.text == line.text) continue
+                        val diff = abs(cand.startMs - line.startMs)
+                        if (diff <= 1_500L && diff < bestDiff) {
+                            bestDiff = diff
+                            bestIdx = i
+                        }
+                    }
+                    if (bestIdx >= 0) {
+                        usedRomanCandidates[bestIdx] = true
+                        romanCandidates[bestIdx].text
+                    } else {
+                        null
+                    }
                 }
             }
-            if (resolved == null) {
+            if (resolvedTrans == line.translation && resolvedRoman == line.romanization) {
                 line
             } else {
                 LyricLine(
@@ -559,13 +636,14 @@ object LyricsParser {
                     endMs = line.endMs,
                     text = line.text,
                     words = line.words,
-                    translation = resolved,
+                    translation = resolvedTrans,
                     key = line.key,
+                    romanization = resolvedRoman,
                     agentId = line.agentId
                 )
             }
         }
-        return Lyrics(merged, original.synced, original.kind)
+        return Lyrics(merged, original.synced, original.kind, original.isInstrumental)
     }
 
     /** 解析 `attributes.lyrics` 或标准 LRC；无任何时间戳时退化为纯文本。 */
@@ -853,6 +931,7 @@ object LyricsParser {
                     words = cur.words,
                     translation = cur.translation,
                     key = cur.key,
+                    romanization = cur.romanization,
                     agentId = cur.agentId
                 )
             }

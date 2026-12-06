@@ -35,7 +35,9 @@ data class AppleSong(
      */
     var catalogId: String = "",
     /** 完整关联艺人列表 (artistId to artistName)，避免靠正则拆艺人名误伤含 &/, 的乐队名。 */
-    var artists: List<Pair<String, String>> = emptyList()
+    var artists: List<Pair<String, String>> = emptyList(),
+    /** 服务端返回的喜爱态（`inFavorites` / `personalRating == 1`）；null 表示该接口未携带。 */
+    var inFavorites: Boolean? = null
 )
 
 data class AppleAlbum(
@@ -50,7 +52,8 @@ data class AppleAlbum(
     /** Apple 标记：是否为单曲（用来分「专辑 / 单曲」两个板块） */
     var isSingle: Boolean = false,
     var releaseDate: String = "",
-    var catalogStorefront: String = ""
+    var catalogStorefront: String = "",
+    var catalogId: String = ""
 )
 
 data class AppleArtist(
@@ -66,7 +69,8 @@ data class AppleArtist(
     var editorialDescription: String = "",
     var bornOrFormed: String = "",
     var isGroup: Boolean = false,
-    var genreNames: List<String> = emptyList()
+    var genreNames: List<String> = emptyList(),
+    var inFavorites: Boolean = false
 )
 
 data class AppleArtistPage(
@@ -75,6 +79,8 @@ data class AppleArtistPage(
     val latestRelease: AppleAlbum? = null,
     val albums: List<AppleAlbum> = emptyList(),
     val singles: List<AppleAlbum> = emptyList(),
+    val liveAlbums: List<AppleAlbum> = emptyList(),
+    val compilationAlbums: List<AppleAlbum> = emptyList(),
     val musicVideos: List<AppleAlbum> = emptyList(),
     val playlists: List<ApplePlaylist> = emptyList(),
     val similarArtists: List<AppleArtist> = emptyList()
@@ -92,6 +98,33 @@ data class ApplePlaylist(
     var artworkUrl: String = "",
     var trackCount: Int = 0,
     var isLibrary: Boolean = true
+)
+
+/** Apple Music 电台（搜索/推荐返回）。 */
+data class AppleStation(
+    var id: String = "",
+    var name: String = "",
+    var artworkUrl: String = "",
+    var subtitle: String = "",
+    var isLive: Boolean = false
+)
+
+/** Apple Music 搜索顶部最佳匹配（`with=topResults`）。 */
+data class AppleTopResult(
+    val kind: String,
+    val artist: AppleArtist? = null,
+    val album: AppleAlbum? = null,
+    val song: AppleSong? = null,
+    val playlist: ApplePlaylist? = null,
+    val station: AppleStation? = null
+)
+
+/** Apple Music 搜索联想建议（`/v1/catalog/{sf}/search/suggestions`）。 */
+data class AppleSearchSuggestion(
+    val kind: String,
+    val searchTerm: String = "",
+    val displayTerm: String = "",
+    val topResult: AppleTopResult? = null
 )
 
 /** webPlayback 返回的某个资产（audio asset）。 */
@@ -119,7 +152,9 @@ data class AppleSearchResult(
     var songs: MutableList<AppleSong> = ArrayList(),
     var albums: MutableList<AppleAlbum> = ArrayList(),
     var artists: MutableList<AppleArtist> = ArrayList(),
-    var playlists: MutableList<ApplePlaylist> = ArrayList()
+    var playlists: MutableList<ApplePlaylist> = ArrayList(),
+    var stations: MutableList<AppleStation> = ArrayList(),
+    var topResults: MutableList<AppleTopResult> = ArrayList()
 )
 
 /** Apple Music 原生歌词搜索命中项（含可选匹配歌词高亮片段）。 */

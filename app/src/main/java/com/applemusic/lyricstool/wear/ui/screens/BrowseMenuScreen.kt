@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,12 +46,15 @@ import com.applemusic.lyricstool.wear.viewmodel.BrowseViewModel
 @Composable
 fun BrowseMenuScreen(
     viewModel: BrowseViewModel,
+    onOpenRecent: () -> Unit,
     onOpenRadio: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenLibrarySongs: () -> Unit,
+    onOpenLibraryAlbums: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenSettings: () -> Unit,
     onClearCache: () -> Unit,
     onSignOut: () -> Unit,
     onToast: (String, Boolean) -> Unit
@@ -73,6 +79,24 @@ fun BrowseMenuScreen(
                         style = MaterialTheme.typography.titleMedium,
                         textAlign = TextAlign.Center
                     )
+                }
+            }
+
+            item(key = "menu_recent") {
+                FilledTonalButton(
+                    onClick = onOpenRecent,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("最近播放", style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
 
@@ -130,6 +154,24 @@ fun BrowseMenuScreen(
                         Icon(Icons.Default.LibraryMusic, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("资料库歌曲", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+
+            item(key = "menu_albums") {
+                FilledTonalButton(
+                    onClick = onOpenLibraryAlbums,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Album, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("资料库专辑", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -219,18 +261,37 @@ fun BrowseMenuScreen(
                 }
             }
 
+            item(key = "menu_settings") {
+                FilledTonalButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("播放与音质设置", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+
             item(key = "menu_sync") {
                 OutlinedButton(
                     enabled = !state.syncing,
-                    onClick = { viewModel.syncLibrary(onToast) },
+                    onClick = { viewModel.syncLibrary(onToast, force = false) },
+                    onLongClick = { viewModel.syncLibrary(onToast, force = true) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val text = if (state.syncing) {
                         state.syncNote.ifBlank { "同步中…" }
                     } else {
-                        "全库刷新同步"
+                        "智能刷新同步"
                     }
-                    Text(text)
+                    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 

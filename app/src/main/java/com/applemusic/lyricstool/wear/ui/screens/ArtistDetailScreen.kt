@@ -18,7 +18,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,8 +41,8 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
@@ -48,6 +52,7 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import coil.compose.AsyncImage
 import com.applemusic.android.apple.AppleAlbum
+import com.applemusic.android.apple.ApplePlaylist
 import com.applemusic.lyricstool.wear.data.containsSong
 import com.applemusic.lyricstool.wear.data.findFor
 import com.applemusic.lyricstool.wear.data.toSongHit
@@ -63,11 +68,15 @@ fun ArtistDetailScreen(
     onClose: () -> Unit,
     onPlayed: () -> Unit,
     onOpenAlbum: (AppleAlbum) -> Unit,
+    onOpenPlaylist: (String) -> Unit,
     onOpenSimilarArtist: (String, String) -> Unit,
     onToast: (String, Boolean) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberTransformingLazyColumnState()
+
+    val fallbackArtistName = state.artistPage?.artist?.name?.ifBlank { state.currentArtist }
+        ?: state.currentArtist
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
@@ -163,7 +172,7 @@ fun ArtistDetailScreen(
                 }
             }
 
-            if (state.isLoading) {
+            if (state.isLoading && state.artistPage == null) {
                 item(key = "artist_loading") {
                     Box(
                         modifier = Modifier
@@ -180,7 +189,7 @@ fun ArtistDetailScreen(
                 }
             }
 
-            if (state.errorMessage != null && state.localSongs.isEmpty()) {
+            if (state.errorMessage != null && state.localSongs.isEmpty() && state.artistPage == null) {
                 item(key = "artist_error") {
                     Text(
                         text = state.errorMessage.orEmpty(),
@@ -205,7 +214,7 @@ fun ArtistDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -254,7 +263,106 @@ fun ArtistDetailScreen(
                 }
             }
 
-            // 热门歌曲（每页 5 首 + 显式点击加载更多，确保精选专辑与歌手简介始终容易滑动到达）
+            // 歌手快捷操作：收藏歌手 + 开启歌手专属电台
+            if (state.resolvedArtistId.isNotBlank()) {
+                item(key = "artist_fav_radio_actions") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = { viewModel.toggleFavoriteArtist(onToast) },
+                            enabled = !state.favoritePending,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (state.isFavorited) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                contentColor = if (state.isFavorited) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isFavorited) {
+                                        Icons.Default.Favorite
+                                    } else {
+                                        Icons.Default.FavoriteBorder
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (state.isFavorited) "已收藏" else "收藏",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = { viewModel.startArtistRadio(onStarted = onPlayed, onToast = onToast) },
+                            enabled = !state.startingRadio,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = HorologistIcons.Radio,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (state.startingRadio) "开启中" else "电台",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 最新发布（Latest Release 高亮卡片）
+            val latestRelease = state.artistPage?.latestRelease
+            if (latestRelease != null && latestRelease.id.isNotBlank()) {
+                item(key = "artist_latest_hdr") {
+                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                        Text("最新发布", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                item(key = "artist_latest_card") {
+                    ArtistAlbumRowCard(
+                        album = latestRelease,
+                        badgePrefix = if (latestRelease.isSingle) "单曲" else "新专辑",
+                        onClick = {
+                            onOpenAlbum(
+                                latestRelease.copy(
+                                    artistName = latestRelease.artistName.ifBlank { fallbackArtistName },
+                                    artistId = latestRelease.artistId.ifBlank { state.resolvedArtistId }
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 热门歌曲（每页 5 首 + 显式点击加载更多，点卡片播放队列，右侧支持下载与插播下一首）
             if (state.topSongs.isNotEmpty()) {
                 item(key = "artist_top_hdr") {
                     ListHeader(modifier = Modifier.fillMaxWidth()) {
@@ -329,16 +437,13 @@ fun ArtistDetailScreen(
                                     buttonSize = 30.dp
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                FilledIconButton(
-                                    onClick = {
-                                        viewModel.playSong(hit)
-                                        onPlayed()
-                                    },
+                                FilledTonalIconButton(
+                                    onClick = { viewModel.playNext(hit, onToast) },
                                     modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
-                                        Icons.Default.PlayArrow,
-                                        contentDescription = "播放",
+                                        Icons.AutoMirrored.Filled.PlaylistAdd,
+                                        contentDescription = "下一首播放",
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -384,10 +489,8 @@ fun ArtistDetailScreen(
                 }
             }
 
-            // 精选专辑（点击打开专辑详情页，而非直接播放）
+            // 精选专辑
             val albums = state.artistPage?.albums.orEmpty()
-            val fallbackArtistName = state.artistPage?.artist?.name?.ifBlank { state.currentArtist }
-                ?: state.currentArtist
             if (albums.isNotEmpty()) {
                 item(key = "artist_albums_hdr") {
                     ListHeader(modifier = Modifier.fillMaxWidth()) {
@@ -398,7 +501,8 @@ fun ArtistDetailScreen(
                     items = albums.take(10),
                     key = { index, album -> "album_${album.id}_$index" }
                 ) { _, album ->
-                    Card(
+                    ArtistAlbumRowCard(
+                        album = album,
                         onClick = {
                             onOpenAlbum(
                                 album.copy(
@@ -406,73 +510,31 @@ fun ArtistDetailScreen(
                                     artistId = album.artistId.ifBlank { state.resolvedArtistId }
                                 )
                             )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Album,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                if (album.artworkUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = album.artworkUrl,
-                                        contentDescription = album.name,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = album.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val yearStr = if (album.year > 0) "${album.year}年" else ""
-                                val trackStr = if (album.trackCount > 0) " · ${album.trackCount}首" else ""
-                                val sub = "$yearStr$trackStr".trimStart(' ', '·')
-                                if (sub.isNotBlank()) {
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "打开专辑",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
-                    }
+                    )
                 }
             }
 
-            // 单曲与 EP（点击同样打开专辑详情页）
+            // 艺人精选歌单（代表作 Essentials 等）
+            val artistPlaylists = state.artistPage?.playlists.orEmpty()
+            if (artistPlaylists.isNotEmpty()) {
+                item(key = "artist_playlists_hdr") {
+                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                        Text("精选歌单 (${artistPlaylists.size})", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                itemsIndexed(
+                    items = artistPlaylists.take(6),
+                    key = { index, pl -> "apl_${pl.id}_$index" }
+                ) { _, playlist ->
+                    ArtistPlaylistRowCard(
+                        playlist = playlist,
+                        onClick = { onOpenPlaylist(playlist.id) }
+                    )
+                }
+            }
+
+            // 单曲与 EP
             val singles = state.artistPage?.singles.orEmpty()
             if (singles.isNotEmpty()) {
                 item(key = "artist_singles_hdr") {
@@ -484,7 +546,8 @@ fun ArtistDetailScreen(
                     items = singles.take(8),
                     key = { index, single -> "single_${single.id}_$index" }
                 ) { _, single ->
-                    Card(
+                    ArtistAlbumRowCard(
+                        album = single,
                         onClick = {
                             onOpenAlbum(
                                 single.copy(
@@ -492,69 +555,38 @@ fun ArtistDetailScreen(
                                     artistId = single.artistId.ifBlank { state.resolvedArtistId }
                                 )
                             )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Album,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                        }
+                    )
+                }
+            }
+
+            // 现场专辑与精选合辑
+            val extraReleases = buildList {
+                state.artistPage?.liveAlbums.orEmpty().forEach { add("现场" to it) }
+                state.artistPage?.compilationAlbums.orEmpty().forEach { add("合辑" to it) }
+            }
+            if (extraReleases.isNotEmpty()) {
+                item(key = "artist_extra_albums_hdr") {
+                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                        Text("现场与合辑 (${extraReleases.size})", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                itemsIndexed(
+                    items = extraReleases.take(6),
+                    key = { index, (tag, album) -> "extra_${tag}_${album.id}_$index" }
+                ) { _, (tag, album) ->
+                    ArtistAlbumRowCard(
+                        album = album,
+                        badgePrefix = tag,
+                        onClick = {
+                            onOpenAlbum(
+                                album.copy(
+                                    artistName = album.artistName.ifBlank { fallbackArtistName },
+                                    artistId = album.artistId.ifBlank { state.resolvedArtistId }
                                 )
-                                if (single.artworkUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = single.artworkUrl,
-                                        contentDescription = single.name,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = single.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val yearStr = if (single.year > 0) "${single.year}年" else ""
-                                val trackStr = if (single.trackCount > 0) " · ${single.trackCount}首" else ""
-                                val sub = "$yearStr$trackStr".trimStart(' ', '·')
-                                if (sub.isNotBlank()) {
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "打开专辑",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
                             )
                         }
-                    }
+                    )
                 }
             }
 
@@ -627,16 +659,13 @@ fun ArtistDetailScreen(
                                     buttonSize = 30.dp
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                FilledIconButton(
-                                    onClick = {
-                                        viewModel.playSong(hit)
-                                        onPlayed()
-                                    },
+                                FilledTonalIconButton(
+                                    onClick = { viewModel.playNext(hit, onToast) },
                                     modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
-                                        Icons.Default.PlayArrow,
-                                        contentDescription = "播放",
+                                        Icons.AutoMirrored.Filled.PlaylistAdd,
+                                        contentDescription = "下一首播放",
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -722,6 +751,149 @@ fun ArtistDetailScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ArtistAlbumRowCard(
+    album: AppleAlbum,
+    badgePrefix: String = "",
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Album,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                if (album.artworkUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = album.artworkUrl,
+                        contentDescription = album.name,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = album.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val parts = buildList {
+                    if (badgePrefix.isNotBlank()) add(badgePrefix)
+                    if (album.year > 0) add("${album.year}年")
+                    if (album.trackCount > 0) add("${album.trackCount}首")
+                }
+                val sub = parts.joinToString(" · ")
+                if (sub.isNotBlank()) {
+                    Text(
+                        text = sub,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "打开专辑",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtistPlaylistRowCard(
+    playlist: ApplePlaylist,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                if (playlist.artworkUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = playlist.artworkUrl,
+                        contentDescription = playlist.name,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.name.ifBlank { "精选歌单" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (playlist.description.isNotBlank()) {
+                    Text(
+                        text = playlist.description,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "打开歌单",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

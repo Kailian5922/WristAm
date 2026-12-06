@@ -44,6 +44,9 @@ class AppViewModel(
 
     val authState: StateFlow<AuthState> = authRepository.state
 
+    val sessionExpired: StateFlow<Boolean> =
+        com.applemusic.android.apple.AuthSessionGuard.sessionExpiredFlow
+
     val currentArtworkUrl: StateFlow<String?> = playbackRepository.stateFlow
         .map { snap -> (snap.currentSong ?: snap.targetSong)?.coverUrl?.ifBlank { null } }
         .distinctUntilChanged()
@@ -51,6 +54,10 @@ class AppViewModel(
 
     private val _toastEvents = MutableSharedFlow<ToastMessage>(extraBufferCapacity = 16)
     val toastEvents: SharedFlow<ToastMessage> = _toastEvents.asSharedFlow()
+
+    fun dismissSessionExpired() {
+        com.applemusic.android.apple.AuthSessionGuard.dismiss()
+    }
 
     init {
         viewModelScope.launch {

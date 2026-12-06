@@ -2,6 +2,7 @@ package com.applemusic.lyricstool.wear.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.applemusic.android.apple.PlaybackPreferences
 import com.applemusic.android.lyrics.Lyrics
 import com.applemusic.lyricstool.data.SongHit
 import com.applemusic.lyricstool.wear.data.LyricsRepository
@@ -24,7 +25,8 @@ data class LyricsUiState(
     val isLoading: Boolean = false,
     val status: String = "",
     val isPlaying: Boolean = false,
-    val seekRevision: Long = 0L
+    val seekRevision: Long = 0L,
+    val subtitleMode: PlaybackPreferences.LyricsSubtitleMode = PlaybackPreferences.lyricsSubtitleMode
 )
 
 class LyricsViewModel(
@@ -39,7 +41,17 @@ class LyricsViewModel(
     val uiState: StateFlow<LyricsUiState> = _uiState.asStateFlow()
 
     init {
-        // 实时同步播放态与 seekRevision（修复 HorologistLyricsView 静态读取 isPlaying 导致歌词冻结）
+        // 实时同步副行歌词显示偏好（译文 / 罗马音 / 关闭）
+        viewModelScope.launch {
+            PlaybackPreferences.state
+                .map { it.lyricsSubtitleMode }
+                .distinctUntilChanged()
+                .collect { mode ->
+                    _uiState.update { it.copy(subtitleMode = mode) }
+                }
+        }
+
+        // 实时同步播放态与 seekRevision
         viewModelScope.launch {
             playbackRepository.stateFlow
                 .map { Triple(it.isPlaying, it.seekRevision, (it.currentSong ?: it.targetSong)?.toSongHit()) }
@@ -90,11 +102,17 @@ class LyricsViewModel(
         loadJob = viewModelScope.launch {
             try {
                 val res = lyricsRepository.loadForSong(song, forceRefresh = forceRefresh)
+                val lyr = res.lyrics
+                val emptyMsg = when {
+                    lyr?.isInstrumental == true -> "纯音乐，请欣赏"
+                    lyr == null -> res.errorMessage ?: "暂无歌词"
+                    else -> ""
+                }
                 _uiState.update {
                     it.copy(
-                        lyrics = res.lyrics,
+                        lyrics = lyr,
                         isLoading = false,
-                        status = if (res.lyrics == null) (res.errorMessage ?: "暂无歌词") else ""
+                        status = emptyMsg
                     )
                 }
             } catch (ce: CancellationException) {
@@ -110,6 +128,9 @@ class LyricsViewModel(
             }
         }
     }
+
+    fun cycleSubtitleMode(): PlaybackPreferences.LyricsSubtitleMode =
+        PlaybackPreferences.cycleLyricsSubtitleMode()
 
     fun retry() {
         retryCounter.value += 1L

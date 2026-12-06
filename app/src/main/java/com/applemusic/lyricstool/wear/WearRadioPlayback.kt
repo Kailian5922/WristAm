@@ -269,7 +269,14 @@ internal object WearRadioPlayback {
         } else {
             null
         }
-        PlaybackEngine.playQueue(initialRows.map(AppleLibrarySync.SongRow::uri), 0)
+        PlaybackEngine.playQueue(
+            uris = initialRows.map(AppleLibrarySync.SongRow::uri),
+            index = 0,
+            context = com.applemusic.android.apple.PlayActivityManager.PlayContext(
+                type = "station",
+                id = stationId
+            )
+        )
     }
 
     fun stop(context: Context? = null) {

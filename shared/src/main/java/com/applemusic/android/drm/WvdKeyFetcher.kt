@@ -40,7 +40,8 @@ class WvdKeyFetcher(
             val respText = postLicense(o.toString())
 
             val licB64 = try {
-                org.json.JSONObject(respText).optString("license", "")
+                val obj = org.json.JSONObject(respText)
+                obj.optString("license", "").trim().ifEmpty { obj.optString("ckc", "").trim() }
             } catch (_: Throwable) {
                 ""
             }

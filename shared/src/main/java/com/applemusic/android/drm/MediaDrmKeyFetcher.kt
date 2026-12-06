@@ -126,12 +126,14 @@ class MediaDrmKeyFetcher(
         return o.toString()
     }
 
-    /** 从 license 响应 JSON 里取 license 字段。 */
+    /** 从 license 响应 JSON 里取 license（或备用 ckc）字段。 */
     private fun extractLicense(text: String): String? {
         return try {
             val o = org.json.JSONObject(text)
-            val lic = o.optString("license", "")
-            if (lic.isNotEmpty()) lic else null
+            val lic = o.optString("license", "").trim()
+            if (lic.isNotEmpty()) return lic
+            val ckc = o.optString("ckc", "").trim()
+            if (ckc.isNotEmpty()) ckc else null
         } catch (t: Throwable) {
             Logx.w(TAG, "license 响应不是 JSON：${text.take(120)}")
             null

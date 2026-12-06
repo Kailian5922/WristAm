@@ -47,6 +47,9 @@ object MusicRepository {
     var lastSyncAt = 0L
         private set
 
+    @Volatile
+    private var lastLibraryFingerprint = ""
+
     /** 原始资料库数据（全部由 dataLock 统一保护）。 */
     private val songs = ArrayList<AppleLibrarySync.SongRow>()
     private val playlists = ArrayList<AppleLibrarySync.PlaylistRow>()
@@ -59,6 +62,13 @@ object MusicRepository {
     private val transientSongs = object : LinkedHashMap<String, AppleLibrarySync.SongRow>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AppleLibrarySync.SongRow>?): Boolean {
             return size > MAX_TRANSIENT_SONGS
+        }
+    }
+
+    /** 有界 LRU 临时目录歌单元数据索引（供搜索/歌手精选/最近播放点击进入歌单详情时显示标题与封面）。 */
+    private val transientPlaylists = object : LinkedHashMap<String, AppleLibrarySync.PlaylistRow>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AppleLibrarySync.PlaylistRow>?): Boolean {
+            return size > 64
         }
     }
 
@@ -136,6 +146,7 @@ object MusicRepository {
             avatars.clear()
             avatars.putAll(snap.avatars)
             lastSyncAt = snap.syncedAt
+            lastLibraryFingerprint = snap.libraryFingerprint
             rebuildLocked()
         }
     }
@@ -176,8 +187,26 @@ object MusicRepository {
         }
     }
 
+    fun registerTransientPlaylists(list: List<ApplePlaylist>) {
+        if (list.isEmpty()) return
+        synchronized(dataLock) {
+            for (p in list) {
+                if (p.id.isBlank()) continue
+                transientPlaylists[p.id] = AppleLibrarySync.PlaylistRow().apply {
+                    id = p.id
+                    name = p.name.ifBlank { "歌单" }
+                    description = p.description
+                    coverUrl = p.artworkUrl
+                    trackCount = p.trackCount
+                }
+            }
+        }
+    }
+
     fun playlistById(id: String): AppleLibrarySync.PlaylistRow? =
-        synchronized(dataLock) { playlists.firstOrNull { it.id == id } }
+        synchronized(dataLock) {
+            playlists.firstOrNull { it.id == id } ?: transientPlaylists[id]
+        }
 
     fun allPlaylists(): List<AppleLibrarySync.PlaylistRow> =
         synchronized(dataLock) { playlists.toList() }
@@ -220,9 +249,11 @@ object MusicRepository {
             avatars.clear()
             songByUri.clear()
             transientSongs.clear()
+            transientPlaylists.clear()
             albumList = emptyList()
             artistList = emptyList()
             lastSyncAt = 0L
+            lastLibraryFingerprint = ""
             syncNote = ""
             syncPercent = 0
             try {
@@ -232,48 +263,82 @@ object MusicRepository {
             } catch (_: Throwable) {
             }
         }
+        WebPlaybackCache.clear()
+        PageCache.clear()
+        PlayActivityManager.clearForLogout()
+        AuthSessionGuard.resetOnLogin()
         notifyChanged()
     }
 
-    /** 全量同步（账号区服 + 资料库歌曲 + 艺人官方头像 + 歌单元数据）。 */
-    fun syncAll(onDone: ((Boolean, String) -> Unit)? = null) {
+    /**
+     * 资料库同步（账号区服 + 资料库歌曲 + 艺人官方头像 + 歌单元数据）。
+     * - 当 [force] 为 false 且本地已有快照时，先用首页指纹快速校验是否有变更，无变化直接秒级返回；
+     * - 当 [force] 为 true 或检测到变更时执行完整拉取。
+     */
+    fun syncAll(force: Boolean = false, onDone: ((Boolean, String) -> Unit)? = null) {
         if (!syncingFlag.compareAndSet(false, true)) {
             onDone?.invoke(false, "正在同步中，请稍候")
             return
         }
         syncPercent = 0
-        syncNote = "开始同步"
+        syncNote = if (force) "开始全量同步" else "检查资料库更新"
         notifyChanged()
         io.execute {
             var ok = true
             var msg = ""
             try {
                 api.getAccountInfo()
-                val (newSongs, newAvatars) = AppleLibrarySync.fetchSongsWithAvatars(api) { p, n ->
-                    syncPercent = (p * 0.85f).toInt()
-                    syncNote = n
+                val remoteFingerprint = runCatching { api.getLibrarySongsFingerprint() }.getOrDefault("")
+                val hasLocal = synchronized(dataLock) { songs.isNotEmpty() }
+                if (!force && hasLocal &&
+                    remoteFingerprint.isNotBlank() &&
+                    remoteFingerprint == lastLibraryFingerprint
+                ) {
+                    syncPercent = 80
+                    syncNote = "曲库无变化，刷新歌单"
+                    val newPlaylists = AppleLibrarySync.fetchPlaylists(api)
+                    val validPlaylistIds = newPlaylists.mapTo(HashSet()) { it.id }
+                    val count: Int
+                    synchronized(dataLock) {
+                        playlists.clear()
+                        playlists.addAll(newPlaylists)
+                        playlistTracks.keys.retainAll(validPlaylistIds)
+                        lastSyncAt = System.currentTimeMillis()
+                        count = songs.size
+                        persistLocked()
+                    }
+                    msg = "资料库已是最新（$count 首 / ${newPlaylists.size} 个歌单）"
+                    Logx.i(TAG, "指纹命中跳过全量拉取：$msg")
+                } else {
+                    val (newSongs, newAvatars) = AppleLibrarySync.fetchSongsWithAvatars(api) { p, n ->
+                        syncPercent = (p * 0.85f).toInt()
+                        syncNote = n
+                    }
+                    val newPlaylists = AppleLibrarySync.fetchPlaylists(api) { p, n ->
+                        syncPercent = minOf(99, 85 + (p * 0.14f).toInt())
+                        syncNote = n
+                    }
+                    val validPlaylistIds = newPlaylists.mapTo(HashSet()) { it.id }
+                    synchronized(dataLock) {
+                        songs.clear()
+                        songs.addAll(newSongs)
+                        playlists.clear()
+                        playlists.addAll(newPlaylists)
+                        // 清理已删除的歌单曲目缓存
+                        playlistTracks.keys.retainAll(validPlaylistIds)
+                        // 必须在 rebuildLocked() 之前更新 avatars，否则官方头像无法立刻生效
+                        avatars.clear()
+                        avatars.putAll(newAvatars)
+                        lastSyncAt = System.currentTimeMillis()
+                        if (remoteFingerprint.isNotBlank()) {
+                            lastLibraryFingerprint = remoteFingerprint
+                        }
+                        rebuildLocked()
+                        persistLocked()
+                    }
+                    msg = "同步完成：${newSongs.size} 首 / ${newPlaylists.size} 个歌单"
+                    Logx.i(TAG, msg)
                 }
-                val newPlaylists = AppleLibrarySync.fetchPlaylists(api) { p, n ->
-                    syncPercent = minOf(99, 85 + (p * 0.14f).toInt())
-                    syncNote = n
-                }
-                val validPlaylistIds = newPlaylists.mapTo(HashSet()) { it.id }
-                synchronized(dataLock) {
-                    songs.clear()
-                    songs.addAll(newSongs)
-                    playlists.clear()
-                    playlists.addAll(newPlaylists)
-                    // 清理已删除的歌单曲目缓存
-                    playlistTracks.keys.retainAll(validPlaylistIds)
-                    // 必须在 rebuildLocked() 之前更新 avatars，否则官方头像无法立刻生效
-                    avatars.clear()
-                    avatars.putAll(newAvatars)
-                    lastSyncAt = System.currentTimeMillis()
-                    rebuildLocked()
-                    persistLocked()
-                }
-                msg = "同步完成：${newSongs.size} 首 / ${newPlaylists.size} 个歌单"
-                Logx.i(TAG, msg)
             } catch (e: Throwable) {
                 ok = false
                 msg = e.message ?: e.toString()
@@ -434,6 +499,7 @@ object MusicRepository {
         snap.playlistTracks = HashMap(playlistTracks)
         snap.avatars = HashMap(avatars)
         snap.syncedAt = if (lastSyncAt > 0) lastSyncAt else System.currentTimeMillis()
+        snap.libraryFingerprint = lastLibraryFingerprint
         AppleLibrarySync.save(snapshotFile(), snap)
     }
 

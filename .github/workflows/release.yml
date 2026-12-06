@@ -2,6 +2,9 @@ name: Build & Release
 
 on:
   push:
+    branches:
+      - 'feat/**'
+      - 'fix/**'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -64,9 +67,10 @@ jobs:
           if [[ -z "$TAG_NAME" || "$TAG_NAME" == "main" || "$TAG_NAME" == "master" ]]; then
             TAG_NAME="v2.0.7"
           fi
-          
-          cp app/build/outputs/apk/release/app-release.apk "release-apks/WristAm-Wear-${TAG_NAME}.apk"
-          cp phone/build/outputs/apk/release/phone-release.apk "release-apks/WristAm-Phone-${TAG_NAME}.apk"
+          SAFE_TAG="${TAG_NAME//\//-}"
+
+          cp app/build/outputs/apk/release/app-release.apk "release-apks/WristAm-Wear-${SAFE_TAG}.apk"
+          cp phone/build/outputs/apk/release/phone-release.apk "release-apks/WristAm-Phone-${SAFE_TAG}.apk"
           echo "Built APKs:"
           ls -lh release-apks/
 
@@ -78,7 +82,7 @@ jobs:
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2.0.7' }}
           name: "WristAm ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2.0.7' }}"

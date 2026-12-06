@@ -22,7 +22,8 @@ class WearViewModelFactory(
             playbackRepository = container.playbackRepository,
             favoritesRepository = container.favoritesRepository,
             sleepTimerRepository = container.sleepTimerRepository,
-            downloadRepository = container.downloadRepository
+            downloadRepository = container.downloadRepository,
+            radioRepository = container.radioRepository
         ) as T
         LyricsViewModel::class.java -> LyricsViewModel(
             playbackRepository = container.playbackRepository,
@@ -35,7 +36,9 @@ class WearViewModelFactory(
         SearchViewModel::class.java -> SearchViewModel(
             qqMusicClient = container.qqMusicClient,
             downloadRepository = container.downloadRepository,
-            playbackRepository = container.playbackRepository
+            playbackRepository = container.playbackRepository,
+            radioRepository = container.radioRepository,
+            searchHistoryStore = container.searchHistoryStore
         ) as T
         DownloadsViewModel::class.java -> DownloadsViewModel(
             downloadRepository = container.downloadRepository,
@@ -43,6 +46,17 @@ class WearViewModelFactory(
         ) as T
         RadioViewModel::class.java -> RadioViewModel(
             radioRepository = container.radioRepository
+        ) as T
+        RecentViewModel::class.java -> RecentViewModel(
+            recentRepository = container.recentRepository,
+            playbackRepository = container.playbackRepository,
+            radioRepository = container.radioRepository
+        ) as T
+        LibraryAlbumsViewModel::class.java -> LibraryAlbumsViewModel(
+            libraryRepository = container.libraryRepository
+        ) as T
+        SettingsViewModel::class.java -> SettingsViewModel(
+            downloadRepository = container.downloadRepository
         ) as T
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
@@ -81,6 +95,7 @@ class ArtistViewModelFactory(
                 artistRepository = container.artistRepository,
                 playbackRepository = container.playbackRepository,
                 downloadRepository = container.downloadRepository,
+                radioRepository = container.radioRepository,
                 directArtistId = directArtistId,
                 sourceSongId = sourceSongId,
                 sourceCatalogId = sourceCatalogId

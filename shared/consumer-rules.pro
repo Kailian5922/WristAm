@@ -10,6 +10,9 @@
 -keep class com.applemusic.android.apple.AppleArtist { *; }
 -keep class com.applemusic.android.apple.AppleArtistPage { *; }
 -keep class com.applemusic.android.apple.ApplePlaylist { *; }
+-keep class com.applemusic.android.apple.AppleStation { *; }
+-keep class com.applemusic.android.apple.AppleTopResult { *; }
+-keep class com.applemusic.android.apple.AppleSearchSuggestion { *; }
 -keep class com.applemusic.android.apple.AppleAsset { *; }
 -keep class com.applemusic.android.apple.WebPlaybackInfo { *; }
 -keep class com.applemusic.android.apple.PlayAssetInfo { *; }

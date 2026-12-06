@@ -1,0 +1,57 @@
+<!doctype html>
+<!--
+  WristAm Apple Music Authorize Bridge (served from https://appassets.androidplatform.net via WebViewAssetLoader).
+  Relays JSON-RPC 2.0 messages between Apple's authorize.music.apple.com popup and the WristAmAuth WebMessageListener.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WristAm</title>
+</head>
+<body>
+<script>
+(function () {
+  'use strict';
+  var APPLE_ORIGIN = /^https?:\/\/(.+\.)*(apple\.com|apps\.mzstatic\.com)(\/[\w\d]+)*$/;
+  var POPUP_TARGET = 'apple-music-service-view';
+  var sources = new Map();
+  var nextKey = 0;
+
+  function send(message) {
+    if (typeof WristAmAuth !== 'undefined' && WristAmAuth.postMessage) {
+      WristAmAuth.postMessage(JSON.stringify(message));
+    }
+  }
+
+  window.addEventListener('message', function (event) {
+    if (!event.origin || !APPLE_ORIGIN.test(event.origin) || !event.source) return;
+    var data = event.data;
+    if (!data || typeof data !== 'object' || data.jsonrpc !== '2.0' ||
+        typeof data.method !== 'string' || typeof data.id !== 'number') return;
+    var key = ++nextKey;
+    sources.set(key, event.source);
+    send({ type: 'rpc', key: key, origin: event.origin, request: data });
+  });
+
+  if (typeof WristAmAuth !== 'undefined' && WristAmAuth.addEventListener) {
+    WristAmAuth.addEventListener('message', function (event) {
+      var command;
+      try { command = JSON.parse(event.data); } catch (e) { return; }
+      if (command.type === 'open') {
+        var popup = window.open(command.url, POPUP_TARGET);
+        if (!popup) send({ type: 'blocked' });
+      } else if (command.type === 'reply') {
+        var source = sources.get(command.key);
+        sources.delete(command.key);
+        if (!source) return;
+        try { source.postMessage(command.response, command.origin); } catch (e) { /* window gone */ }
+      }
+    });
+  }
+
+  send({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

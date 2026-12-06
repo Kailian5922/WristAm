@@ -72,6 +72,29 @@ class AlbumRepository {
                     tracks = localTracks
                 )
             }
+            if (cleanId.isNotBlank() && MusicRepository.api.isAuthorized()) {
+                val onlineLibraryTracks = runCatching {
+                    MusicRepository.api.getRecommendedAlbumTracks(
+                        albumId = cleanId,
+                        relatedCatalogId = "",
+                        isLibraryAlbum = true,
+                        catalogStorefront = cleanSf.ifBlank { MusicRepository.api.effectiveStorefront() }
+                    )
+                }.getOrNull().orEmpty()
+                if (onlineLibraryTracks.isNotEmpty()) {
+                    val result = AlbumDetailLoadResult(
+                        album = fallbackAlbum.copy(
+                            artworkUrl = fallbackAlbum.artworkUrl.ifBlank {
+                                onlineLibraryTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty()
+                            },
+                            trackCount = onlineLibraryTracks.size
+                        ),
+                        tracks = onlineLibraryTracks
+                    )
+                    synchronized(detailCache) { detailCache.put(cacheKey, result) }
+                    return@withContext result
+                }
+            }
             return@withContext AlbumDetailLoadResult(
                 album = fallbackAlbum,
                 tracks = emptyList(),

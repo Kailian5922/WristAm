@@ -11,6 +11,7 @@ import com.applemusic.lyricstool.wear.data.ArtistNameParser
 import com.applemusic.lyricstool.wear.data.ArtistRepository
 import com.applemusic.lyricstool.wear.data.DownloadRepository
 import com.applemusic.lyricstool.wear.data.PlaybackRepository
+import com.applemusic.lyricstool.wear.data.RadioRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,9 @@ data class ArtistUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val cleanBio: String = "",
+    val isFavorited: Boolean = false,
+    val favoritePending: Boolean = false,
+    val startingRadio: Boolean = false,
     val downloadedIds: Set<String> = emptySet(),
     val activeDownloads: Map<String, ActiveDownload> = emptyMap()
 )
@@ -42,6 +46,7 @@ class ArtistViewModel(
     private val artistRepository: ArtistRepository,
     private val playbackRepository: PlaybackRepository,
     private val downloadRepository: DownloadRepository,
+    private val radioRepository: RadioRepository,
     private val directArtistId: String = "",
     private val sourceSongId: String = "",
     private val sourceCatalogId: String = ""
@@ -58,7 +63,10 @@ class ArtistViewModel(
         val loadingMoreTopSongs: Boolean = false,
         val isLoading: Boolean = true,
         val errorMessage: String? = null,
-        val cleanBio: String = ""
+        val cleanBio: String = "",
+        val isFavorited: Boolean = false,
+        val favoritePending: Boolean = false,
+        val startingRadio: Boolean = false
     )
 
     private val parsed = if (directArtistId.isNotBlank()) {
@@ -95,6 +103,9 @@ class ArtistViewModel(
             isLoading = local.isLoading,
             errorMessage = local.errorMessage,
             cleanBio = local.cleanBio,
+            isFavorited = local.isFavorited,
+            favoritePending = local.favoritePending,
+            startingRadio = local.startingRadio,
             downloadedIds = dl.downloadedIds,
             activeDownloads = dl.activeDownloads
         )
@@ -120,19 +131,47 @@ class ArtistViewModel(
         loadMoreJob?.cancel()
         topSongsOffset = 0
 
-        localState.update {
-            it.copy(
-                currentArtist = artistName,
-                resolvedArtistId = "",
-                artistPage = null,
-                topSongs = emptyList(),
-                localSongs = emptyList(),
-                hasMoreTopSongs = false,
-                loadingMoreTopSongs = false,
-                isLoading = true,
-                errorMessage = null,
-                cleanBio = ""
-            )
+        // Stale-While-Revalidate：若已知目录艺人 ID 且命中本地 PageCache，立刻先渲染缓存页
+        val cachedPair = preferredArtistId.takeIf { it.isNotBlank() }?.let {
+            artistRepository.getCachedPage(it)
+        }
+        if (cachedPair != null) {
+            val (cachedPage, isFresh) = cachedPair
+            val cachedTop = cachedPage.topSongs
+            topSongsOffset = cachedTop.size
+            localState.update {
+                it.copy(
+                    currentArtist = artistName,
+                    resolvedArtistId = preferredArtistId,
+                    artistPage = cachedPage,
+                    topSongs = cachedTop,
+                    hasMoreTopSongs = cachedTop.size >= PAGE_SIZE,
+                    loadingMoreTopSongs = false,
+                    isLoading = !isFresh,
+                    errorMessage = null,
+                    cleanBio = ArtistNameParser.cleanHtmlBio(cachedPage.artist.editorialDescription),
+                    isFavorited = cachedPage.artist.inFavorites,
+                    favoritePending = false
+                )
+            }
+            if (isFresh) return
+        } else {
+            localState.update {
+                it.copy(
+                    currentArtist = artistName,
+                    resolvedArtistId = "",
+                    artistPage = null,
+                    topSongs = emptyList(),
+                    localSongs = emptyList(),
+                    hasMoreTopSongs = false,
+                    loadingMoreTopSongs = false,
+                    isLoading = true,
+                    errorMessage = null,
+                    cleanBio = "",
+                    isFavorited = false,
+                    favoritePending = false
+                )
+            }
         }
 
         loadJob = viewModelScope.launch {
@@ -141,20 +180,25 @@ class ArtistViewModel(
                     artistName = artistName,
                     preferredArtistId = preferredArtistId,
                     sourceSongId = sourceSongId,
-                    sourceCatalogId = sourceCatalogId
+                    sourceCatalogId = sourceCatalogId,
+                    forceRefresh = cachedPair != null
                 )
                 val initialTop = res.page?.topSongs.orEmpty()
                 topSongsOffset = initialTop.size
                 localState.update {
                     it.copy(
                         resolvedArtistId = res.resolvedArtistId,
-                        artistPage = res.page,
-                        topSongs = initialTop,
+                        artistPage = res.page ?: it.artistPage,
+                        topSongs = if (initialTop.isNotEmpty()) initialTop else it.topSongs,
                         localSongs = res.localSongs,
-                        hasMoreTopSongs = res.resolvedArtistId.isNotBlank() && initialTop.size >= PAGE_SIZE,
+                        hasMoreTopSongs = res.resolvedArtistId.isNotBlank() &&
+                            (if (initialTop.isNotEmpty()) initialTop.size else it.topSongs.size) >= PAGE_SIZE,
                         isLoading = false,
-                        errorMessage = res.errorMessage,
-                        cleanBio = ArtistNameParser.cleanHtmlBio(res.page?.artist?.editorialDescription)
+                        errorMessage = if (res.page != null || it.artistPage != null) null else res.errorMessage,
+                        cleanBio = res.page?.let { p ->
+                            ArtistNameParser.cleanHtmlBio(p.artist.editorialDescription)
+                        } ?: it.cleanBio,
+                        isFavorited = res.page?.artist?.inFavorites ?: it.isFavorited
                     )
                 }
             } catch (ce: CancellationException) {
@@ -163,10 +207,70 @@ class ArtistViewModel(
                 localState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "加载歌手页失败：${e.message ?: "网络超时"}"
+                        errorMessage = if (it.artistPage == null) {
+                            "加载歌手页失败：${e.message ?: "网络超时"}"
+                        } else {
+                            null
+                        }
                     )
                 }
             }
+        }
+    }
+
+    /** 收藏 / 取消收藏该目录艺人（乐观更新 + 失败回滚）。 */
+    fun toggleFavoriteArtist(onToast: (String, Boolean) -> Unit) {
+        val state = localState.value
+        val artistId = state.resolvedArtistId
+        if (artistId.isBlank() || state.favoritePending) return
+        val target = !state.isFavorited
+        localState.update { it.copy(isFavorited = target, favoritePending = true) }
+        viewModelScope.launch {
+            val res = artistRepository.toggleFavoriteArtist(artistId, target)
+            res.fold(
+                onSuccess = { favorited ->
+                    localState.update { cur ->
+                        val updatedPage = cur.artistPage?.let { p ->
+                            p.copy(artist = p.artist.copy(inFavorites = favorited))
+                        }
+                        cur.copy(
+                            isFavorited = favorited,
+                            favoritePending = false,
+                            artistPage = updatedPage
+                        )
+                    }
+                    onToast(if (favorited) "已收藏该歌手" else "已取消收藏歌手", false)
+                },
+                onFailure = { e ->
+                    localState.update {
+                        it.copy(isFavorited = !target, favoritePending = false)
+                    }
+                    onToast("操作失败：${e.message ?: "网络异常"}", true)
+                }
+            )
+        }
+    }
+
+    /** 一键开启该艺人的 Apple Music 专属无限电台。 */
+    fun startArtistRadio(onStarted: () -> Unit, onToast: (String, Boolean) -> Unit) {
+        val state = localState.value
+        val artistId = state.resolvedArtistId
+        if (artistId.isBlank() || state.startingRadio) return
+        localState.update { it.copy(startingRadio = true) }
+        viewModelScope.launch {
+            val res = radioRepository.startRadioFromArtist(artistId)
+            localState.update { it.copy(startingRadio = false) }
+            res.fold(
+                onSuccess = {
+                    val label = state.artistPage?.artist?.name?.ifBlank { state.currentArtist }
+                        ?: state.currentArtist
+                    onToast("已开启「$label」电台", false)
+                    onStarted()
+                },
+                onFailure = { e ->
+                    onToast("启动艺人电台失败：${e.message ?: "网络异常"}", true)
+                }
+            )
         }
     }
 
@@ -212,6 +316,12 @@ class ArtistViewModel(
 
     fun playSong(song: SongHit) {
         playbackRepository.playSongs(listOf(song), 0)
+    }
+
+    fun playNext(song: SongHit, onToast: (String, Boolean) -> Unit) {
+        if (playbackRepository.playNext(song)) {
+            onToast("已添加到下一首播放", false)
+        }
     }
 
     fun playQueue(songs: List<SongHit>, index: Int) {

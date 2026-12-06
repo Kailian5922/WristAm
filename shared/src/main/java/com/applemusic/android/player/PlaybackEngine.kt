@@ -5,9 +5,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -16,15 +19,37 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.applemusic.android.apple.AppleCache
+import com.applemusic.android.apple.AppleConst
+import com.applemusic.android.apple.AppleDownloader
 import com.applemusic.android.apple.AppleLibrarySync
 import com.applemusic.android.apple.MusicRepository
+import com.applemusic.android.apple.PlayActivityManager
+import com.applemusic.android.apple.PlaybackPreferences
+import com.applemusic.android.apple.WebPlaybackCache
+import com.applemusic.android.drm.AppleMusicMediaDrmCallback
+import com.applemusic.android.drm.WidevineSupport
+import com.applemusic.android.hls.AppleHlsRewritingDataSource
 import com.applemusic.android.util.Logx
+import com.applemusic.shared.R
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,27 +57,64 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 播放引擎（单例）：
- * - 单通道可取消准备线程池（快速连切秒取消旧下载，杜绝手表 OOM）
- * - ExoPlayer WakeMode + 后台准备期定时 Partial WakeLock（灭屏切歌不中断）
- * - 响应式 [stateFlow] + 多订阅者监听（Activity 重建不丢监听）
- * - 后台线程异步持久化队列快照（消除主线程 5s 周期 JSON 序列化卡顿）
+ * - 双通道混合播放：优先本地离线/缓存 -> 次选 HLS 系统 Widevine 流式秒播（重写 ISO-23001-7）-> 自动无感回落内置 WVD 本地解密；
+ * - 内置纯 Kotlin ITU-R BS.1770 SoundCheck 响度均衡器；
+ * - 完整播放模式：单曲/列表循环、无损随机（保留原序）、Play Next / Play Later、队列删除、尾端 Autoplay 智能续播、连续失败熔断器；
+ * - 30 分钟 WebPlayback 预热（队列后 1~3 首）+ PlayActivity 播放记录回写；
+ * - MediaSession 自定义快捷按钮（收藏 / 开启电台），与 Wear OS 系统媒体控件同步。
  */
+@OptIn(UnstableApi::class)
 object PlaybackEngine {
 
     private const val TAG = "PlaybackEngine"
     const val ACTION_OPEN_NOW_PLAYING = "com.applemusic.android.action.OPEN_NOW_PLAYING"
+    const val CMD_TOGGLE_FAVORITE = "com.applemusic.android.cmd.TOGGLE_FAVORITE"
+    const val CMD_START_RADIO = "com.applemusic.android.cmd.START_RADIO"
+
     private const val QUEUE_LOW_WATER = 4
+    private const val AUTOPLAY_LOW_WATER = 5
+    private const val MAX_CONSECUTIVE_FAILURES = 5
+    private const val GAPLESS_ONLINE_LEAD_MS = 20_000L
+    private const val GAPLESS_SHORT_TRACK_THRESHOLD_MS = 25_000L
+    private const val SMOOTH_SKIP_FADE_OUT_MS = 220L
+    private const val SMOOTH_SKIP_FADE_IN_MS = 280L
+    private const val SMOOTH_SKIP_STEP_MS = 22L
     private const val PLAYBACK_PREFERENCES = "playback_state"
     private const val PLAYBACK_STATE_KEY = "queue_snapshot"
+    private const val KEY_REPEAT_MODE = "repeat_mode"
+    private const val KEY_SHUFFLE_ENABLED = "shuffle_enabled"
     private const val PERSIST_INTERVAL_MS = 5_000L
     private const val MAX_PERSISTED_WINDOW = 60
+
+    enum class RepeatMode(val code: Int, val label: String) {
+        OFF(0, "顺序"),
+        ALL(1, "列表循环"),
+        ONE(2, "单曲循环")
+    }
+
+    enum class PlaybackChannel {
+        NONE,
+        LOCAL_FILE,
+        HLS_STREAM
+    }
+
+    private data class GaplessCandidate(
+        val gen: Long,
+        val targetQueueIndex: Int,
+        val uri: String,
+        val channel: PlaybackChannel,
+        val bitrateLabel: String,
+        val offline: Boolean
+    )
 
     data class Snapshot(
         val queue: List<String> = emptyList(),
@@ -66,7 +128,12 @@ object PlaybackEngine {
         val preparingNote: String = "",
         val durationMs: Long = 0L,
         val seekRevision: Long = 0L,
-        val revision: Long = 0L
+        val revision: Long = 0L,
+        val repeatMode: RepeatMode = RepeatMode.OFF,
+        val shuffleEnabled: Boolean = false,
+        val autoplayEnabled: Boolean = true,
+        val playbackChannel: PlaybackChannel = PlaybackChannel.NONE,
+        val streamBitrateLabel: String = ""
     )
 
     @Volatile
@@ -77,12 +144,53 @@ object PlaybackEngine {
     private val prepareExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "audio-prepare").apply { isDaemon = true }
     }
+    private val gaplessExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "audio-gapless").apply { isDaemon = true }
+    }
     private val maintenanceExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "playback-maint").apply { isDaemon = true }
+    }
+    private val autoplayExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "autoplay-refill").apply { isDaemon = true }
     }
 
     @Volatile
     private var activePrepareFuture: Future<*>? = null
+
+    @Volatile
+    private var gaplessPrepareFuture: Future<*>? = null
+
+    @Volatile
+    private var queuedGapless: GaplessCandidate? = null
+
+    @Volatile
+    private var gaplessPreparingKey: String? = null
+
+    @Volatile
+    private var hlsConcurrentGaplessBlocked: Boolean = false
+
+    @Volatile
+    private var activeTrackReachedReady: Boolean = false
+
+    @Volatile
+    private var activeTrackDurationHintMs: Long = 0L
+
+    private val gaplessCheckRunnable = Runnable {
+        maybePrepareGaplessNext()
+    }
+
+    // 轻量 Smooth Skip 音量包络状态（仅在主线程读写，避免静音卡死）
+    @Volatile
+    private var pendingSmoothFadeInGen: Long = -1L
+
+    @Volatile
+    private var fadeOutInProgress: Boolean = false
+
+    @Volatile
+    private var fadeOutUntilElapsedMs: Long = 0L
+
+    private var activeVolumeFadeRunnable: Runnable? = null
+    private var deferredLaunchRunnable: Runnable? = null
 
     @Volatile
     private var appContext: Context? = null
@@ -97,6 +205,7 @@ object PlaybackEngine {
     private var pendingPlaybackRestore = false
 
     private val playGeneration = AtomicLong(0L)
+    private val queueEpoch = AtomicLong(0L)
     private val seekCounter = AtomicLong(0L)
     private val stateRevision = AtomicLong(0L)
 
@@ -108,6 +217,7 @@ object PlaybackEngine {
     }
 
     private val queue = ArrayList<String>()
+    private val originalQueueOrder = ArrayList<String>()
 
     @Volatile
     var queueIndex = -1
@@ -126,10 +236,54 @@ object PlaybackEngine {
     @Volatile
     var preparingNote = ""
 
+    @Volatile
+    var repeatMode: RepeatMode = RepeatMode.OFF
+        private set
+
+    @Volatile
+    var shuffleEnabled: Boolean = false
+        private set
+
+    @Volatile
+    private var activePlaybackChannel: PlaybackChannel = PlaybackChannel.NONE
+
+    @Volatile
+    private var activeStreamBitrateLabel: String = ""
+
+    @Volatile
+    private var activePlayContext: PlayActivityManager.PlayContext = PlayActivityManager.PlayContext()
+
+    @Volatile
+    private var activeTrackOffline: Boolean = false
+
+    @Volatile
+    private var trackActivityReported = false
+
+    @Volatile
+    private var consecutiveFailures = 0
+
     private val badUris = HashSet<String>()
 
     @Volatile
     private var lastIoRetryUri: String? = null
+
+    @Volatile
+    private var lastStreamFallbackUri: String? = null
+
+    // Autoplay 智能续播状态
+    private val autoplayFetching = AtomicBoolean(false)
+
+    @Volatile
+    private var autoplayStationId: String = ""
+
+    @Volatile
+    private var autoplayStationEpoch: Long = -1L
+
+    private val autoplaySeenIds = HashSet<String>()
+
+    // MediaSession 自定义按钮状态
+    @Volatile
+    private var currentFavoriteFlag = false
 
     private val _stateFlow = MutableStateFlow(Snapshot())
     val stateFlow: StateFlow<Snapshot> = _stateFlow.asStateFlow()
@@ -148,6 +302,14 @@ object PlaybackEngine {
     @Volatile
     var onPrefetchLyrics: ((String) -> Unit)? = null
 
+    /** MediaSession 通知栏/系统控件点击“收藏”按钮时的回调。 */
+    @Volatile
+    var onToggleFavoriteCommand: (() -> Unit)? = null
+
+    /** MediaSession 通知栏/系统控件点击“以此歌开电台”按钮时的回调。 */
+    @Volatile
+    var onStartRadioCommand: (() -> Unit)? = null
+
     private var mediaSession: MediaSession? = null
     private var selfControllerFuture: ListenableFuture<MediaController>? = null
     private var selfController: MediaController? = null
@@ -162,6 +324,37 @@ object PlaybackEngine {
     }
 
     fun session(): MediaSession? = mediaSession
+
+    /** 更新系统媒体控件（通知栏/表盘媒体控制器）的收藏心形状态。 */
+    fun updateMediaSessionFavoriteState(isFavorited: Boolean) {
+        if (currentFavoriteFlag == isFavorited && mediaSession != null) return
+        currentFavoriteFlag = isFavorited
+        main.post { applyCustomMediaSessionLayout() }
+    }
+
+    private fun applyCustomMediaSessionLayout() {
+        val session = mediaSession ?: return
+        try {
+            val favIcon = if (currentFavoriteFlag) {
+                R.drawable.ic_apple_music_favorite_filled
+            } else {
+                R.drawable.ic_apple_music_favorite_outline
+            }
+            val favButton = CommandButton.Builder()
+                .setDisplayName(if (currentFavoriteFlag) "取消收藏" else "收藏")
+                .setIconResId(favIcon)
+                .setSessionCommand(SessionCommand(CMD_TOGGLE_FAVORITE, Bundle.EMPTY))
+                .build()
+            val radioButton = CommandButton.Builder()
+                .setDisplayName("电台")
+                .setIconResId(R.drawable.ic_apple_music_radio)
+                .setSessionCommand(SessionCommand(CMD_START_RADIO, Bundle.EMPTY))
+                .build()
+            session.setCustomLayout(ImmutableList.of(favButton, radioButton))
+        } catch (t: Throwable) {
+            Logx.w(TAG, "更新 MediaSession 自定义按钮失败：${t.message}")
+        }
+    }
 
     private fun dispatchStateChanged() {
         val emit = Runnable {
@@ -216,7 +409,12 @@ object PlaybackEngine {
             preparingNote = preparingNote,
             durationMs = dur,
             seekRevision = seekCounter.get(),
-            revision = stateRevision.incrementAndGet()
+            revision = stateRevision.incrementAndGet(),
+            repeatMode = repeatMode,
+            shuffleEnabled = shuffleEnabled,
+            autoplayEnabled = PlaybackPreferences.autoplayEnabled,
+            playbackChannel = activePlaybackChannel,
+            streamBitrateLabel = activeStreamBitrateLabel
         )
     }
 
@@ -240,7 +438,20 @@ object PlaybackEngine {
             return
         }
 
-        val p = ExoPlayer.Builder(context.applicationContext).build()
+        // 注入纯 Kotlin SoundCheck 响度均衡器（ITU-R BS.1770 K-weighting）
+        val renderersFactory = object : DefaultRenderersFactory(context.applicationContext) {
+            override fun buildAudioSink(
+                ctx: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(ctx)
+                    .setAudioProcessors(arrayOf(SoundCheckAudioProcessor()))
+                    .build()
+            }
+        }
+
+        val p = ExoPlayer.Builder(context.applicationContext, renderersFactory).build()
         p.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -256,11 +467,30 @@ object PlaybackEngine {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 Logx.i(TAG, "playbackState=$playbackState (1=IDLE 2=BUFFERING 3=READY 4=ENDED)")
                 if (playbackState == Player.STATE_READY) {
+                    activeTrackReachedReady = true
+                    val dur = p.duration.takeIf { it > 0L } ?: currentSong()?.durationMs ?: 0L
+                    if (dur > 0L) activeTrackDurationHintMs = dur
+                    preparing = false
                     preparingNote = ""
                     lastIoRetryUri = null
+                    lastStreamFallbackUri = null
+                    consecutiveFailures = 0
+                    if (p.isPlaying) {
+                        startSmoothFadeInIfArmed(p)
+                    }
+                    scheduleGaplessCheck()
                 }
                 if (playbackState == Player.STATE_ENDED) {
-                    next()
+                    invalidateGaplessNext(reschedule = false)
+                    reportTrackEnd(PlayActivityManager.END_REASON_NATURAL)
+                    if (repeatMode == RepeatMode.ONE) {
+                        p.seekTo(0L)
+                        p.play()
+                        trackActivityReported = false
+                        reportTrackStartIfNeeded()
+                    } else {
+                        next(autoAdvance = true)
+                    }
                 }
                 persistQueueState()
                 dispatchStateChanged()
@@ -271,12 +501,31 @@ object PlaybackEngine {
                 main.removeCallbacks(persistSnapshotRunnable)
                 persistQueueState()
                 if (isPlaying) {
+                    startSmoothFadeInIfArmed(p)
+                    reportTrackStartIfNeeded()
                     main.postDelayed(persistSnapshotRunnable, PERSIST_INTERVAL_MS)
+                    scheduleGaplessCheck()
+                } else {
+                    main.removeCallbacks(gaplessCheckRunnable)
+                    if (!fadeOutInProgress && p.playbackState == Player.STATE_READY && trackActivityReported) {
+                        reportTrackEnd(PlayActivityManager.END_REASON_PAUSE)
+                    }
                 }
                 dispatchStateChanged()
             }
 
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+                val queued = queuedGapless ?: return
+                val tag = mediaItem?.localConfiguration?.tag as? GaplessCandidate
+                val matched = (tag != null && tag == queued) ||
+                    (mediaItem?.mediaId == queued.uri && p.currentMediaItemIndex > 0)
+                if (!matched) return
+                handleGaplessAutoTransition(p, queued)
+            }
+
             override fun onPlayerError(error: PlaybackException) {
+                cancelVolumeFade(restoreUnity = true)
                 Logx.e(TAG, "播放器错误：${error.errorCodeName} ${error.message}", error)
                 var cause: Throwable? = error.cause
                 var depth = 0
@@ -285,9 +534,84 @@ object PlaybackEngine {
                     cause = cause.cause
                     depth++
                 }
+
+                val isDrmError = error.errorCode in 6000..6999 ||
+                    error.errorCodeName.contains("DRM", ignoreCase = true)
+
+                // 隔离保护：若主曲目已正常就绪播放，错误来自预挂的无缝下一首，则剥离下一首并无缝恢复主曲目
+                val queued = queuedGapless
+                if (queued != null && activeTrackReachedReady && p.currentMediaItemIndex == 0) {
+                    if (queued.channel == PlaybackChannel.HLS_STREAM && isDrmError) {
+                        hlsConcurrentGaplessBlocked = true
+                        Logx.w(TAG, "设备双 Widevine 会话受限，已自动关闭 HLS→HLS 预挂（本地文件无缝仍生效）")
+                    } else {
+                        Logx.w(TAG, "无缝预挂曲目 ${queued.uri} 异常 (${error.errorCodeName})，剥离预挂并恢复主曲目播放")
+                    }
+                    val resumePos = p.currentPosition.coerceAtLeast(0L)
+                    invalidateGaplessNext(reschedule = false)
+                    try {
+                        p.prepare()
+                        if (resumePos > 0L) p.seekTo(resumePos)
+                        p.playWhenReady = true
+                        return
+                    } catch (t: Throwable) {
+                        Logx.w(TAG, "就地恢复主曲目失败，转为常规恢复：${t.message}")
+                    }
+                } else if (queued != null && p.currentMediaItemIndex > 0) {
+                    // 播放器已切至预挂的下一首但发生错误：先同步引擎指针到下一首再走常规回落逻辑
+                    val resolvedIdx = synchronized(queue) {
+                        if (queue.getOrNull(queued.targetQueueIndex) == queued.uri) {
+                            queued.targetQueueIndex
+                        } else {
+                            queue.indexOf(queued.uri).takeIf { it >= 0 } ?: playingIndex
+                        }
+                    }
+                    synchronized(queue) {
+                        playingIndex = resolvedIdx
+                        queueIndex = resolvedIdx
+                    }
+                    activePlaybackChannel = queued.channel
+                    activeStreamBitrateLabel = queued.bitrateLabel
+                    activeTrackOffline = queued.offline
+                    queuedGapless = null
+                    gaplessPreparingKey = null
+                }
+
                 val curUri = currentUri()
                 val expectedGen = playGeneration.get()
-                val expectedIndex = playingIndex
+                val expectedIndex = if (playingIndex >= 0) playingIndex else queueIndex
+
+                // 若当前是 HLS 系统 Widevine 流式直连失败，无感回落到内置 WVD 本地解密通道
+                if (activePlaybackChannel == PlaybackChannel.HLS_STREAM &&
+                    curUri != null &&
+                    lastStreamFallbackUri != curUri
+                ) {
+                    lastStreamFallbackUri = curUri
+                    if (isDrmError) {
+                        WidevineSupport.recordRuntimeFailure(error)
+                    } else {
+                        val cleanId = curUri.removePrefix("apple:")
+                        WebPlaybackCache.invalidate(cleanId)
+                    }
+                    Logx.w(TAG, "HLS 流式播放异常 (${error.errorCodeName})，自动无感回落本地 WVD 解密通道：$curUri")
+                    preparing = true
+                    preparingNote = "切换本地解码…"
+                    dispatchStateChanged()
+                    val resumePos = p.currentPosition.coerceAtLeast(0L)
+                    main.post {
+                        if (playGeneration.get() == expectedGen && currentUri() == curUri) {
+                            queueIndex = expectedIndex.coerceAtLeast(0)
+                            prepareAndPlay(
+                                uri = curUri,
+                                resumePositionMs = resumePos,
+                                playWhenReady = true,
+                                forceLocalFallback = true
+                            )
+                        }
+                    }
+                    return
+                }
+
                 if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
                     error.errorCodeName.contains("IO")
                 ) {
@@ -303,16 +627,19 @@ object PlaybackEngine {
                             main.postDelayed({
                                 if (playGeneration.get() == expectedGen && currentUri() == curUri) {
                                     queueIndex = expectedIndex.coerceAtLeast(0)
-                                    prepareAndPlay(curUri, resumePositionMs = 0L, playWhenReady = true)
+                                    prepareAndPlay(
+                                        curUri,
+                                        resumePositionMs = 0L,
+                                        playWhenReady = true,
+                                        forceLocalFallback = true
+                                    )
                                 }
                             }, 500L)
                         }
                         return
                     }
                 }
-                preparing = false
-                preparingNote = "播放失败：${error.errorCodeName}"
-                dispatchStateChanged()
+                failPlayback(expectedIndex.coerceAtLeast(0), error.errorCodeName)
             }
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -321,15 +648,79 @@ object PlaybackEngine {
         })
         player = p
         restoreQueueState()
-        Logx.i(TAG, "ExoPlayer 已初始化")
+        Logx.i(TAG, "ExoPlayer 已初始化（SoundCheck + Gapless 无缝 + 混合 HLS/WVD 引擎就绪）")
         registerMediaSession(context.applicationContext, p)
         dispatchStateChanged()
+    }
+
+    private fun reportTrackStartIfNeeded() {
+        if (trackActivityReported) return
+        val song = currentSong() ?: return
+        trackActivityReported = true
+        PlayActivityManager.onTrackStart(
+            song = song,
+            positionMs = positionMs(),
+            durationMs = durationMs(),
+            offline = activeTrackOffline,
+            context = activePlayContext,
+            autoplayEnabled = PlaybackPreferences.autoplayEnabled,
+            repeatMode = repeatMode.code,
+            shuffleEnabled = shuffleEnabled
+        )
+    }
+
+    private fun reportTrackEnd(reason: Int, overridePositionMs: Long? = null) {
+        if (!trackActivityReported) return
+        trackActivityReported = false
+        PlayActivityManager.onTrackEnd(
+            endPositionMs = overridePositionMs ?: positionMs(),
+            endReasonType = reason,
+            autoplayEnabled = PlaybackPreferences.autoplayEnabled,
+            repeatMode = repeatMode.code,
+            shuffleEnabled = shuffleEnabled
+        )
     }
 
     private fun registerMediaSession(ctx: Context, p: Player) {
         if (mediaSession != null) return
         try {
+            val callback = object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(SessionCommand(CMD_TOGGLE_FAVORITE, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_START_RADIO, Bundle.EMPTY))
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(sessionCommands)
+                        .build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    when (customCommand.customAction) {
+                        CMD_TOGGLE_FAVORITE -> {
+                            Logx.i(TAG, "MediaSession 自定义命令：收藏切换")
+                            onToggleFavoriteCommand?.invoke()
+                        }
+                        CMD_START_RADIO -> {
+                            Logx.i(TAG, "MediaSession 自定义命令：以此歌开电台")
+                            onStartRadioCommand?.invoke()
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+            }
+
             val builder = MediaSession.Builder(ctx, RadioPlayer(p))
+                .setCallback(callback)
             val appIntent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
             if (appIntent != null) {
                 appIntent.action = ACTION_OPEN_NOW_PLAYING
@@ -343,7 +734,8 @@ object PlaybackEngine {
                 builder.setSessionActivity(openApp)
             }
             mediaSession = builder.build()
-            Logx.i(TAG, "MediaSession 已注册")
+            applyCustomMediaSessionLayout()
+            Logx.i(TAG, "MediaSession 已注册（含收藏/电台快捷指令）")
             connectSelfController(ctx)
         } catch (t: Throwable) {
             Logx.w(TAG, "MediaSession 注册失败：${t.message}")
@@ -439,6 +831,205 @@ object PlaybackEngine {
         override fun seekToPreviousMediaItem() = seekToPrevious()
     }
 
+    // ─────────────────────────── 播放模式与队列编辑 ───────────────────────────
+
+    fun cycleRepeatMode(): RepeatMode {
+        val next = when (repeatMode) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        setRepeatMode(next)
+        return next
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        repeatMode = mode
+        appContext?.getSharedPreferences(PLAYBACK_PREFERENCES, Context.MODE_PRIVATE)
+            ?.edit()?.putString(KEY_REPEAT_MODE, mode.name)?.apply()
+        invalidateGaplessNext(reschedule = true)
+        dispatchStateChanged()
+    }
+
+    /** 设置页切换无缝播放开关时即时生效（关闭时移除已预挂的下一首，开启时按需重排）。 */
+    fun onGaplessPreferenceChanged(enabled: Boolean) {
+        main.post {
+            if (enabled) {
+                scheduleGaplessCheck()
+            } else {
+                invalidateGaplessNext(reschedule = false)
+            }
+        }
+    }
+
+    /** 设置页关闭轻量平滑切歌时立即恢复满音量，避免残留音量包络。 */
+    fun onSmoothSkipPreferenceChanged(enabled: Boolean) {
+        if (!enabled) {
+            cancelVolumeFade(restoreUnity = true)
+        }
+    }
+
+    /** 切换随机播放并完整保留原始队列顺序，关闭随机时无损恢复原位置。 */
+    fun toggleShuffle(): Boolean {
+        val enable = !shuffleEnabled
+        synchronized(queue) {
+            if (queue.size <= 1) {
+                shuffleEnabled = enable
+            } else if (enable) {
+                originalQueueOrder.clear()
+                originalQueueOrder.addAll(queue)
+                val curIdx = if (playingIndex in queue.indices) playingIndex else queueIndex.coerceIn(0, queue.lastIndex)
+                val curUri = queue[curIdx]
+                val rest = queue.filterIndexed { i, _ -> i != curIdx }.shuffled()
+                queue.clear()
+                queue.add(curUri)
+                queue.addAll(rest)
+                queueIndex = 0
+                if (playingIndex >= 0) playingIndex = 0
+                shuffleEnabled = true
+            } else {
+                val curUri = queue.getOrNull(playingIndex) ?: queue.getOrNull(queueIndex)
+                if (originalQueueOrder.isNotEmpty()) {
+                    // 保留随机期间通过 Play Next / Play Later / Autoplay 新追加的曲目
+                    val currentSet = queue.toSet()
+                    val restored = ArrayList<String>(queue.size)
+                    for (u in originalQueueOrder) {
+                        if (u in currentSet) restored.add(u)
+                    }
+                    val restoredSet = restored.toSet()
+                    for (u in queue) {
+                        if (u !in restoredSet) restored.add(u)
+                    }
+                    queue.clear()
+                    queue.addAll(restored)
+                }
+                originalQueueOrder.clear()
+                val newIdx = curUri?.let { queue.indexOf(it) }?.takeIf { it >= 0 } ?: 0
+                queueIndex = newIdx
+                if (playingIndex >= 0) playingIndex = newIdx
+                shuffleEnabled = false
+            }
+        }
+        appContext?.getSharedPreferences(PLAYBACK_PREFERENCES, Context.MODE_PRIVATE)
+            ?.edit()?.putBoolean(KEY_SHUFFLE_ENABLED, shuffleEnabled)?.apply()
+        invalidateGaplessNext(reschedule = true)
+        persistQueueState()
+        dispatchStateChanged()
+        return shuffleEnabled
+    }
+
+    /** 插队到当前播放曲目的下一首位置（Play Next）。 */
+    fun playNext(uri: String): Boolean {
+        if (uri.isBlank()) return false
+        var startImmediately = false
+        synchronized(queue) {
+            if (queue.isEmpty()) {
+                queue.add(uri)
+                queueIndex = 0
+                playingIndex = -1
+                startImmediately = true
+            } else {
+                val cursor = if (playingIndex in queue.indices) playingIndex else queueIndex.coerceIn(0, queue.lastIndex)
+                val existing = queue.indexOf(uri)
+                if (existing == cursor) return false
+                var insertAt = (cursor + 1).coerceAtMost(queue.size)
+                if (existing >= 0) {
+                    queue.removeAt(existing)
+                    if (existing < cursor) {
+                        queueIndex = (queueIndex - 1).coerceAtLeast(0)
+                        if (playingIndex > existing) playingIndex--
+                        insertAt = (insertAt - 1).coerceAtLeast(0)
+                    }
+                }
+                queue.add(insertAt.coerceIn(0, queue.size), uri)
+                if (shuffleEnabled && uri !in originalQueueOrder) {
+                    originalQueueOrder.add(uri)
+                }
+            }
+        }
+        persistQueueState()
+        dispatchStateChanged()
+        if (startImmediately) {
+            playAt(0)
+        } else {
+            invalidateGaplessNext(reschedule = true)
+        }
+        return true
+    }
+
+    /** 追加到队列末尾（Play Later）。 */
+    fun playLater(uri: String): Boolean {
+        if (uri.isBlank()) return false
+        var startImmediately = false
+        synchronized(queue) {
+            if (queue.isEmpty()) {
+                queue.add(uri)
+                queueIndex = 0
+                playingIndex = -1
+                startImmediately = true
+            } else {
+                if (uri in queue) return false
+                queue.add(uri)
+                if (shuffleEnabled) originalQueueOrder.add(uri)
+            }
+        }
+        persistQueueState()
+        dispatchStateChanged()
+        if (startImmediately) {
+            playAt(0)
+        } else if (queuedGapless == null) {
+            scheduleGaplessCheck()
+        }
+        return true
+    }
+
+    /** 从队列中移除指定下标的歌曲（安全维护 playingIndex / queueIndex）。 */
+    fun removeFromQueue(index: Int): Boolean {
+        var needRestartAt: Int? = null
+        var needStop = false
+        synchronized(queue) {
+            if (index !in queue.indices) return false
+            val removed = queue.removeAt(index)
+            originalQueueOrder.remove(removed)
+            when {
+                queue.isEmpty() -> {
+                    queueIndex = -1
+                    playingIndex = -1
+                    needStop = true
+                }
+                index < playingIndex -> {
+                    playingIndex--
+                    if (queueIndex > index) queueIndex--
+                }
+                index == playingIndex -> {
+                    val nextIdx = index.coerceAtMost(queue.lastIndex)
+                    queueIndex = nextIdx
+                    playingIndex = -1
+                    needRestartAt = nextIdx
+                }
+                index < queueIndex -> {
+                    queueIndex--
+                }
+                index == queueIndex -> {
+                    queueIndex = index.coerceAtMost(queue.lastIndex)
+                }
+            }
+        }
+        persistQueueState()
+        dispatchStateChanged()
+        if (needStop) {
+            invalidateGaplessNext(reschedule = false)
+            reportTrackEnd(PlayActivityManager.END_REASON_QUEUE_CHANGE)
+            player?.stop()
+            player?.clearMediaItems()
+        } else if (needRestartAt != null) {
+            playAt(needRestartAt!!)
+        } else {
+            invalidateGaplessNext(reschedule = true)
+        }
+        return true
+    }
+
     fun appendToQueue(uris: List<String>): Int {
         if (uris.isEmpty()) return 0
         var added = 0
@@ -449,6 +1040,7 @@ object PlaybackEngine {
             for (u in uris) {
                 if (u.isEmpty() || !existing.add(u)) continue
                 queue.add(u)
+                if (shuffleEnabled) originalQueueOrder.add(u)
                 added++
             }
             totalSize = queue.size
@@ -467,6 +1059,8 @@ object PlaybackEngine {
             dispatchStateChanged()
             if (pendingIndex >= 0) {
                 playAt(pendingIndex)
+            } else if (queuedGapless == null) {
+                scheduleGaplessCheck()
             }
         }
         return added
@@ -492,12 +1086,122 @@ object PlaybackEngine {
     }
 
     private fun notifyIfQueueLow() {
-        val cb = onQueueLow ?: return
         val remaining = queueRemaining()
-        if (remaining <= QUEUE_LOW_WATER) {
-            Logx.i(TAG, "队列只剩 $remaining 首，请求续杯")
-            cb(remaining)
+        val cb = onQueueLow
+        if (cb != null) {
+            if (remaining <= QUEUE_LOW_WATER) {
+                Logx.i(TAG, "电台队列只剩 $remaining 首，请求续杯")
+                cb(remaining)
+            }
+            return
         }
+        // 非电台模式下的 Autoplay 自动续播（参考 Cider AutoplayManager：余量 < 6 时触发）
+        if (PlaybackPreferences.autoplayEnabled &&
+            repeatMode != RepeatMode.ALL &&
+            remaining <= AUTOPLAY_LOW_WATER
+        ) {
+            maybeTriggerAutoplay()
+        }
+    }
+
+    private fun maybeTriggerAutoplay() {
+        if (!MusicRepository.isInitialized() || !MusicRepository.api.isAuthorized()) return
+        if (!autoplayFetching.compareAndSet(false, true)) return
+        val expectedEpoch = queueEpoch.get()
+        val seedRow = synchronized(queue) {
+            val lastUri = queue.lastOrNull() ?: queue.getOrNull(queueIndex) ?: queue.getOrNull(playingIndex)
+            lastUri?.let { MusicRepository.findSong(it) }
+        }
+        if (seedRow == null) {
+            autoplayFetching.set(false)
+            return
+        }
+
+        autoplayExecutor.execute {
+            try {
+                if (queueEpoch.get() != expectedEpoch || onQueueLow != null) return@execute
+                val api = MusicRepository.api
+                var stationId = if (autoplayStationEpoch == expectedEpoch) autoplayStationId else ""
+                if (stationId.isBlank()) {
+                    val catalogId = seedRow.catalogId.ifBlank {
+                        if (seedRow.appleId.startsWith("i.")) {
+                            api.librarySongCatalogId(seedRow.appleId)
+                        } else {
+                            seedRow.appleId
+                        }
+                    }
+                    if (catalogId.isBlank()) return@execute
+                    stationId = api.getItemStation("songs", catalogId).orEmpty()
+                    if (stationId.isBlank()) return@execute
+                    autoplayStationId = stationId
+                    autoplayStationEpoch = expectedEpoch
+                    Logx.i(TAG, "Autoplay 已生成种子电台：$stationId (seed=$catalogId)")
+                }
+
+                val resp = api.probeStationNextTracks(stationId, limit = 8)
+                if (resp.statusCode !in 200..299) return@execute
+                val songIds = parseStationTrackIds(resp.body)
+                if (songIds.isEmpty()) return@execute
+
+                val freshRows = ArrayList<AppleLibrarySync.SongRow>()
+                val existingQueueIds = synchronized(queue) {
+                    queue.mapTo(HashSet()) { it.removePrefix("apple:") }
+                }
+                for (id in songIds) {
+                    if (queueEpoch.get() != expectedEpoch || onQueueLow != null) return@execute
+                    if (id in existingQueueIds) continue
+                    val added = synchronized(autoplaySeenIds) { autoplaySeenIds.add(id) }
+                    if (!added) continue
+                    val song = runCatching { api.getCatalogSongLocalized(id) }.getOrNull() ?: continue
+                    freshRows.add(AppleLibrarySync.toRow(song).also { it.isLibrary = false })
+                    if (freshRows.size >= 6) break
+                }
+
+                if (freshRows.isNotEmpty() && queueEpoch.get() == expectedEpoch && onQueueLow == null) {
+                    main.post {
+                        if (queueEpoch.get() != expectedEpoch || onQueueLow != null) return@post
+                        MusicRepository.registerTransient(freshRows)
+                        val appended = appendToQueue(freshRows.map { it.uri })
+                        Logx.i(TAG, "Autoplay 自动续播追加 +$appended 首")
+                    }
+                }
+            } catch (t: Throwable) {
+                Logx.w(TAG, "Autoplay 续播跳过：${t.message}")
+            } finally {
+                autoplayFetching.set(false)
+            }
+        }
+    }
+
+    private fun parseStationTrackIds(body: String): List<String> {
+        val root = try {
+            JSONObject(body)
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        val out = LinkedHashSet<String>()
+        fun visit(v: Any?) {
+            when (v) {
+                is JSONObject -> {
+                    val type = v.optString("type", "")
+                    val attrs = v.optJSONObject("attributes")
+                    if (attrs != null && (type.contains("song", ignoreCase = true) ||
+                            (attrs.has("artistName") && attrs.has("playParams")))
+                    ) {
+                        val id = attrs.optJSONObject("playParams")?.optString("catalogId", "").orEmpty()
+                            .ifBlank { v.optString("id", "") }
+                        if (id.isNotBlank() && !id.startsWith("i.")) out.add(id)
+                    }
+                    val keys = v.keys()
+                    while (keys.hasNext()) visit(v.opt(keys.next()))
+                }
+                is JSONArray -> {
+                    for (i in 0 until v.length()) visit(v.opt(i))
+                }
+            }
+        }
+        visit(root)
+        return out.toList()
     }
 
     fun currentUri(): String? = synchronized(queue) {
@@ -527,6 +1231,8 @@ object PlaybackEngine {
     }
 
     fun pauseForTaskRemoval() {
+        reportTrackEnd(PlayActivityManager.END_REASON_PAUSE)
+        PlayActivityManager.flush()
         restorePlayWhenReady = false
         player?.pause()
         persistQueueState()
@@ -535,23 +1241,37 @@ object PlaybackEngine {
 
     /** 退出账号时彻底停止播放并清理队列与持久化快照。 */
     fun stopAndClearForLogout() {
+        reportTrackEnd(PlayActivityManager.END_REASON_QUEUE_CHANGE)
         playGeneration.incrementAndGet()
+        queueEpoch.incrementAndGet()
         activePrepareFuture?.cancel(true)
         activePrepareFuture = null
+        cancelVolumeFade(restoreUnity = true)
+        invalidateGaplessNext(reschedule = false)
+        activeTrackReachedReady = false
+        activeTrackDurationHintMs = 0L
         main.removeCallbacks(persistSnapshotRunnable)
         synchronized(queue) {
             queue.clear()
+            originalQueueOrder.clear()
             queueIndex = -1
             playingIndex = -1
             skipPendingForQueueContinuation = false
         }
         synchronized(badUris) { badUris.clear() }
+        synchronized(autoplaySeenIds) { autoplaySeenIds.clear() }
+        autoplayStationId = ""
+        autoplayStationEpoch = -1L
+        consecutiveFailures = 0
         pendingPlaybackRestore = false
         restorePositionMs = 0L
         restorePlayWhenReady = false
         preparing = false
         preparingNote = ""
+        activePlaybackChannel = PlaybackChannel.NONE
+        activeStreamBitrateLabel = ""
         lastIoRetryUri = null
+        lastStreamFallbackUri = null
         onQueueLow = null
         onQueueEnded = null
         player?.let { p ->
@@ -564,17 +1284,44 @@ object PlaybackEngine {
     }
 
     /** 用一列 uri 播放下标 index 的歌。 */
-    fun playQueue(uris: List<String>, index: Int) {
+    fun playQueue(
+        uris: List<String>,
+        index: Int,
+        context: PlayActivityManager.PlayContext = PlayActivityManager.PlayContext()
+    ) {
+        val wasPlayingForSmooth = PlaybackPreferences.smoothSkipEnabled && player?.isPlaying == true
+        reportTrackEnd(PlayActivityManager.END_REASON_QUEUE_CHANGE)
         // 先推进代际并取消在途准备任务，防止旧队列异步任务覆盖新队列
         playGeneration.incrementAndGet()
+        queueEpoch.incrementAndGet()
         activePrepareFuture?.cancel(true)
         activePrepareFuture = null
+        invalidateGaplessNext(reschedule = false)
+        activeTrackReachedReady = false
+        activeTrackDurationHintMs = 0L
 
-        val safeIndex = if (uris.isEmpty()) -1 else index.coerceIn(0, uris.lastIndex)
+        val cleanUris = uris.filter { it.isNotBlank() }
+        val safeIndex = if (cleanUris.isEmpty()) -1 else index.coerceIn(0, cleanUris.lastIndex)
+        activePlayContext = context
+        autoplayStationId = ""
+        autoplayStationEpoch = -1L
+        synchronized(autoplaySeenIds) { autoplaySeenIds.clear() }
+        consecutiveFailures = 0
+
         synchronized(queue) {
             queue.clear()
-            queue.addAll(uris)
-            queueIndex = safeIndex
+            originalQueueOrder.clear()
+            if (safeIndex >= 0 && shuffleEnabled && cleanUris.size > 1) {
+                originalQueueOrder.addAll(cleanUris)
+                val chosen = cleanUris[safeIndex]
+                val rest = cleanUris.filterIndexed { i, _ -> i != safeIndex }.shuffled()
+                queue.add(chosen)
+                queue.addAll(rest)
+                queueIndex = 0
+            } else {
+                queue.addAll(cleanUris)
+                queueIndex = safeIndex
+            }
             playingIndex = -1
             skipPendingForQueueContinuation = false
         }
@@ -583,40 +1330,70 @@ object PlaybackEngine {
         restorePlayWhenReady = false
         preparing = false
         preparingNote = ""
+        activePlaybackChannel = PlaybackChannel.NONE
+        activeStreamBitrateLabel = ""
         lastIoRetryUri = null
+        lastStreamFallbackUri = null
         synchronized(badUris) { badUris.clear() }
 
-        player?.let { p ->
-            p.stop()
-            p.clearMediaItems()
-        }
-        if (safeIndex < 0) {
+        val targetStart = synchronized(queue) { queueIndex }
+        if (targetStart < 0) {
+            cancelVolumeFade(restoreUnity = true)
+            player?.let { p ->
+                p.stop()
+                p.clearMediaItems()
+            }
             persistQueueState()
             dispatchStateChanged()
             return
         }
-        playAt(safeIndex)
+        if (!wasPlayingForSmooth) {
+            cancelVolumeFade(restoreUnity = true)
+            player?.let { p ->
+                p.stop()
+                p.clearMediaItems()
+            }
+        }
+        playAt(targetStart, allowSmoothSkip = wasPlayingForSmooth)
     }
 
-    fun playSingle(uri: String) = playQueue(listOf(uri), 0)
+    fun playSingle(
+        uri: String,
+        context: PlayActivityManager.PlayContext = PlayActivityManager.PlayContext()
+    ) = playQueue(listOf(uri), 0, context)
 
     /** 播放队列里的第 index 首（清理所有挂起恢复/续杯标志）。 */
-    fun playAt(index: Int) {
+    fun playAt(index: Int, allowSmoothSkip: Boolean = true) {
+        if (trackActivityReported) {
+            reportTrackEnd(PlayActivityManager.END_REASON_SKIP)
+        }
         val uri = synchronized(queue) {
             val u = queue.getOrNull(index) ?: return
             queueIndex = index
             skipPendingForQueueContinuation = false
             u
         }
+        invalidateGaplessNext(reschedule = false)
+        activeTrackReachedReady = false
+        activeTrackDurationHintMs = 0L
         pendingPlaybackRestore = false
         restorePositionMs = 0L
         restorePlayWhenReady = false
+        lastStreamFallbackUri = null
 
-        player?.pause()
+        val p = player
+        val useSmoothSkip = if (allowSmoothSkip && PlaybackPreferences.smoothSkipEnabled && p != null && p.isPlaying) {
+            startSmoothFadeOutForSkip(p)
+            true
+        } else {
+            cancelVolumeFade(restoreUnity = true)
+            p?.pause()
+            false
+        }
         persistQueueState()
         dispatchStateChanged()
         notifyIfQueueLow()
-        prepareAndPlay(uri)
+        prepareAndPlay(uri, smoothFadeIn = useSmoothSkip)
     }
 
     private fun markBad(uri: String?) {
@@ -652,13 +1429,16 @@ object PlaybackEngine {
         return -1
     }
 
-    fun next() {
+    fun next(autoAdvance: Boolean = false) {
+        if (!autoAdvance) {
+            consecutiveFailures = 0
+        }
         val n = synchronized(queue) { queue.size }
         if (n == 0) return
         val cursor = if (queueIndex >= 0) queueIndex else playingIndex
         val forward = findPlayableForward(cursor, n)
         if (forward >= 0) {
-            playAt(forward)
+            playAt(forward, allowSmoothSkip = !autoAdvance)
             val continuation = onQueueLow
             if (continuation != null) {
                 val remaining = queueRemaining()
@@ -678,28 +1458,41 @@ object PlaybackEngine {
             dispatchStateChanged()
             return
         }
-        // 非电台模式：单曲播完直接停止不死循环；多曲列表回绕到首首可播曲
-        if (n == 1 && player?.playbackState == Player.STATE_ENDED) {
+        // 若开启 Autoplay 且未在列表循环模式，尝试立即拉取一批相似推荐并挂起自动跳转
+        if (PlaybackPreferences.autoplayEnabled && repeatMode != RepeatMode.ALL && autoAdvance) {
+            synchronized(queue) { skipPendingForQueueContinuation = true }
+            maybeTriggerAutoplay()
             dispatchStateChanged()
             return
         }
-        val wrapped = findPlayableWrapped(cursor, 1, n)
-        if (wrapped >= 0) {
-            playAt(wrapped)
-        } else {
-            preparing = false
-            preparingNote = "队列中没有可播放的歌曲"
-            dispatchStateChanged()
+        // 列表循环开启或手动点下一首（多曲）时回绕至首首可播曲
+        if (repeatMode == RepeatMode.ALL || (!autoAdvance && n > 1)) {
+            val wrapped = findPlayableWrapped(cursor, 1, n)
+            if (wrapped >= 0) {
+                playAt(wrapped, allowSmoothSkip = !autoAdvance)
+                return
+            }
         }
+        // 顺序播放结束
+        preparing = false
+        preparingNote = ""
+        dispatchStateChanged()
     }
 
     fun prev() {
+        consecutiveFailures = 0
+        val p = player
+        // 已播超过 4 秒按上一首回到本曲开头（主流音乐播放器习惯）
+        if (p != null && p.currentPosition > 4_000L && p.isPlaying) {
+            seekTo(0L)
+            return
+        }
         val n = synchronized(queue) { queue.size }
         if (n == 0) return
         val cursor = if (queueIndex >= 0) queueIndex else playingIndex
         val target = findPlayableWrapped(cursor, -1, n)
         if (target >= 0) {
-            playAt(target)
+            playAt(target, allowSmoothSkip = true)
         }
     }
 
@@ -711,6 +1504,7 @@ object PlaybackEngine {
         val queueSize = synchronized(queue) { queue.size }
         if (queueSize == 0) return
 
+        cancelVolumeFade(restoreUnity = true)
         val needsPrepare = pendingPlaybackRestore ||
             p.mediaItemCount == 0 ||
             (p.playbackState == Player.STATE_IDLE && playingIndex != queueIndex)
@@ -747,6 +1541,7 @@ object PlaybackEngine {
     fun toggle() {
         val p = player
         if (p != null && p.isPlaying) {
+            cancelVolumeFade(restoreUnity = true)
             p.pause()
             persistQueueState()
             dispatchStateChanged()
@@ -758,6 +1553,9 @@ object PlaybackEngine {
     /** 显式暂停播放（如睡眠定时结束）：同时取消在途准备任务与续播标记，防止缓冲完成后意外恢复播放。 */
     fun pause() {
         val runPause = Runnable {
+            reportTrackEnd(PlayActivityManager.END_REASON_PAUSE)
+            cancelVolumeFade(restoreUnity = true)
+            main.removeCallbacks(gaplessCheckRunnable)
             val wasPreparing = preparing
             if (wasPreparing) {
                 playGeneration.incrementAndGet()
@@ -774,6 +1572,7 @@ object PlaybackEngine {
             player?.let { p ->
                 p.pause()
                 if (wasPreparing && mismatchIndex) {
+                    invalidateGaplessNext(reschedule = false)
                     p.stop()
                     p.clearMediaItems()
                 }
@@ -800,6 +1599,7 @@ object PlaybackEngine {
         val p = player ?: return
         p.seekTo(targetMs)
         seekCounter.incrementAndGet()
+        scheduleGaplessCheck()
         persistQueueState()
         dispatchStateChanged()
     }
@@ -818,17 +1618,27 @@ object PlaybackEngine {
     private fun prepareAndPlay(
         uri: String,
         resumePositionMs: Long = 0L,
-        playWhenReady: Boolean = true
+        playWhenReady: Boolean = true,
+        forceLocalFallback: Boolean = false,
+        smoothFadeIn: Boolean = false
     ) {
         if (player == null) {
             appContext?.let { init(it, mediaSessionServiceClass) }
         }
         val currentGen = playGeneration.incrementAndGet()
         activePrepareFuture?.cancel(true)
+        invalidateGaplessNext(reschedule = false)
+        activeTrackReachedReady = false
+        activeTrackDurationHintMs = 0L
+        pendingSmoothFadeInGen = if (smoothFadeIn && playWhenReady) currentGen else -1L
+        if (!smoothFadeIn) {
+            cancelVolumeFade(restoreUnity = true)
+        }
 
-        Logx.i(TAG, "prepareAndPlay [gen=$currentGen] 收到 uri=$uri")
+        Logx.i(TAG, "prepareAndPlay [gen=$currentGen] uri=$uri fallback=$forceLocalFallback smooth=$smoothFadeIn")
         val song = MusicRepository.findSong(uri)
         if (song == null) {
+            cancelVolumeFade(restoreUnity = true)
             Logx.w(TAG, "找不到这首歌：$uri（本地库 ${MusicRepository.songCount()} 首）")
             preparingNote = "找不到这首歌"
             preparing = false
@@ -838,14 +1648,59 @@ object PlaybackEngine {
         val rawId = if (song.appleId.isNotEmpty()) song.appleId else uri.removePrefix("apple:")
         val wantIndex = queueIndex
         preparing = true
-        preparingNote = "准备中…"
+        preparingNote = if (forceLocalFallback) "本地解码准备中…" else "准备中…"
         dispatchStateChanged()
 
         activePrepareFuture = prepareExecutor.submit {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            // 灭屏切换下一首时短暂持有 Partial WakeLock，避免 Doze 挂起解密下载线程
             val wakeLock = acquireTempWakeLock()
             try {
+                if (currentGen != playGeneration.get() || Thread.currentThread().isInterrupted) return@submit
+
+                // 通道 1：本地已下载或已缓存的解密 M4A 文件（最高优先、零流量、秒开）
+                val cachedPath = MusicRepository.cache.getCachedPath(rawId, touchAccess = true)
+                    ?: song.catalogId.takeIf { it.isNotBlank() && it != rawId }
+                        ?.let { MusicRepository.cache.getCachedPath(it, touchAccess = true) }
+                if (cachedPath != null) {
+                    val isPinned = MusicRepository.cache.isPinned(rawId) ||
+                        (song.catalogId.isNotBlank() && MusicRepository.cache.isPinned(song.catalogId))
+                    launchLocalFilePlayback(
+                        currentGen = currentGen,
+                        wantIndex = wantIndex,
+                        song = song,
+                        path = cachedPath,
+                        offline = isPinned,
+                        label = if (isPinned) "离线" else "缓存",
+                        resumePositionMs = resumePositionMs,
+                        playWhenReady = playWhenReady
+                    )
+                    return@submit
+                }
+
+                // 通道 2：HLS 系统 Widevine 流式直连秒播（重写 ISO-23001-7 -> SAMPLE-AES-CTR）
+                val tryHlsStreaming = !forceLocalFallback &&
+                    PlaybackPreferences.hlsStreamingEnabled &&
+                    WidevineSupport.canTrySystemWidevine()
+
+                if (tryHlsStreaming) {
+                    main.post {
+                        if (currentGen == playGeneration.get()) {
+                            preparingNote = "连接流媒体…"
+                            dispatchStateChanged()
+                        }
+                    }
+                    val streamReady = tryPrepareHlsStream(
+                        currentGen = currentGen,
+                        wantIndex = wantIndex,
+                        song = song,
+                        rawId = rawId,
+                        resumePositionMs = resumePositionMs,
+                        playWhenReady = playWhenReady
+                    )
+                    if (streamReady) return@submit
+                }
+
+                // 通道 3：内置 WVD / MediaDrm 本地解密 M4A 通道（100% 自包含兜底）
                 if (currentGen != playGeneration.get() || Thread.currentThread().isInterrupted) return@submit
                 val path = MusicRepository.cache.ensure(
                     songId = rawId,
@@ -869,55 +1724,17 @@ object PlaybackEngine {
                     Logx.i(TAG, "gen=$currentGen 已被新请求覆盖，丢弃就绪结果")
                     return@submit
                 }
-                Logx.i(TAG, "缓存就绪：$path")
-                main.post {
-                    if (currentGen != playGeneration.get()) return@post
-                    preparing = false
-                    try {
-                        val local = File(path)
-                        if (!local.exists() || local.length() < AppleCache.MIN_VALID_BYTES) {
-                            failPlayback(wantIndex, "缓存文件异常（${local.length()}B）")
-                            return@post
-                        }
-                        if (player == null) {
-                            appContext?.let { init(it, mediaSessionServiceClass) }
-                        }
-                        val p = player
-                        if (p == null) {
-                            failPlayback(wantIndex, "播放器未初始化")
-                            return@post
-                        }
-                        val fileUri = Uri.fromFile(local)
-                        val md = MediaMetadata.Builder()
-                            .setTitle(song.title)
-                            .setArtist(song.artist)
-                            .setAlbumTitle(song.album)
-                            .apply {
-                                if (song.coverUrl.isNotEmpty()) {
-                                    setArtworkUri(Uri.parse(song.coverUrl))
-                                }
-                            }
-                            .build()
-                        p.setMediaItem(
-                            MediaItem.Builder().setUri(fileUri).setMediaMetadata(md).build()
-                        )
-                        p.prepare()
-                        if (resumePositionMs > 0L) p.seekTo(resumePositionMs)
-                        p.playWhenReady = playWhenReady
-                        synchronized(queue) {
-                            playingIndex = wantIndex
-                        }
-                        restorePlayWhenReady = false
-                        restorePositionMs = 0L
-                        preparingNote = ""
-                        persistQueueState()
-                        dispatchStateChanged()
-                        prefetchNextSongInQueue(wantIndex)
-                    } catch (t: Throwable) {
-                        Logx.e(TAG, "启动播放失败：${t.message}", t)
-                        failPlayback(wantIndex, "启动播放失败：${t.message}")
-                    }
-                }
+                Logx.i(TAG, "本地解密缓存就绪：$path")
+                launchLocalFilePlayback(
+                    currentGen = currentGen,
+                    wantIndex = wantIndex,
+                    song = song,
+                    path = path,
+                    offline = false,
+                    label = "本地解码",
+                    resumePositionMs = resumePositionMs,
+                    playWhenReady = playWhenReady
+                )
             } catch (e: Throwable) {
                 if (e is InterruptedException || currentGen != playGeneration.get()) {
                     Logx.i(TAG, "gen=$currentGen 准备任务已取消")
@@ -933,6 +1750,655 @@ object PlaybackEngine {
             }
         }
     }
+
+    /** 为指定歌曲构造带 ISO-23001-7 重写与 Widevine DRM 的 HLS MediaSource；同时供主播放与无缝预挂复用。 */
+    private fun buildHlsMediaSource(
+        song: AppleLibrarySync.SongRow,
+        rawId: String,
+        tagFactory: ((bitrateLabel: String) -> Any?)? = null
+    ): Triple<HlsMediaSource, String, Any?>? {
+        val api = MusicRepository.api
+        val wb = WebPlaybackCache.resolve(api, rawId, song.isLibrary)
+        val preferLow = PlaybackPreferences.preferLowBitrate()
+        val target = AppleDownloader.pickAsset(wb.assets, preferLowBitrate = preferLow)
+        if (target == null || target.url.isBlank()) return null
+
+        val catalogId = wb.songId.ifBlank { song.catalogId.ifBlank { rawId } }
+        val bitrateLabel = if (target.flavor.contains("64") || target.url.contains(".rpsl.", ignoreCase = true)) {
+            "流式 64k"
+        } else {
+            "流式 256k"
+        }
+        val tag = tagFactory?.invoke(bitrateLabel)
+
+        val keyUriFuture = CompletableFuture<String>()
+        val upstreamFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(AppleConst.UA)
+            .setDefaultRequestProperties(api.mediaHeaders())
+            .setConnectTimeoutMs(12_000)
+            .setReadTimeoutMs(20_000)
+            .setAllowCrossProtocolRedirects(true)
+        val rewritingFactory = AppleHlsRewritingDataSource.Factory(upstreamFactory, keyUriFuture)
+        val drmCallback = AppleMusicMediaDrmCallback(
+            api = api,
+            catalogId = catalogId,
+            keyUriFuture = keyUriFuture,
+            licenseUrl = AppleConst.LICENSE
+        )
+        val drmManager = DefaultDrmSessionManager.Builder()
+            .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+            .setMultiSession(false)
+            .build(drmCallback)
+
+        val md = buildMediaMetadata(song)
+        val mediaItemBuilder = MediaItem.Builder()
+            .setUri(Uri.parse(target.url))
+            .setMediaId(song.uri)
+            .setMediaMetadata(md)
+        if (tag != null) {
+            mediaItemBuilder.setTag(tag)
+        }
+        val hlsSource = HlsMediaSource.Factory(rewritingFactory)
+            .setDrmSessionManagerProvider { drmManager }
+            .setAllowChunklessPreparation(true)
+            .createMediaSource(mediaItemBuilder.build())
+        return Triple(hlsSource, bitrateLabel, tag)
+    }
+
+    /** 尝试构建并启动 HLS Widevine 流式直连；若解析资产或构造失败则回落通道 3 返回 false。 */
+    private fun tryPrepareHlsStream(
+        currentGen: Long,
+        wantIndex: Int,
+        song: AppleLibrarySync.SongRow,
+        rawId: String,
+        resumePositionMs: Long,
+        playWhenReady: Boolean
+    ): Boolean {
+        return try {
+            val built = buildHlsMediaSource(song, rawId) ?: return false
+            if (currentGen != playGeneration.get() || Thread.currentThread().isInterrupted) return true
+            val (hlsSource, bitrateLabel, _) = built
+            Logx.i(TAG, "HLS 直连秒播：($bitrateLabel) rawId=$rawId")
+
+            main.post {
+                if (currentGen != playGeneration.get()) return@post
+                runAfterFadeOutIfNeeded(currentGen) {
+                    if (currentGen != playGeneration.get()) return@runAfterFadeOutIfNeeded
+                    try {
+                        if (player == null) {
+                            appContext?.let { init(it, mediaSessionServiceClass) }
+                        }
+                        val p = player
+                        if (p == null) {
+                            failPlayback(wantIndex, "播放器未初始化")
+                            return@runAfterFadeOutIfNeeded
+                        }
+                        activePlaybackChannel = PlaybackChannel.HLS_STREAM
+                        activeStreamBitrateLabel = bitrateLabel
+                        activeTrackOffline = false
+                        activeTrackReachedReady = false
+                        activeTrackDurationHintMs = song.durationMs
+                        trackActivityReported = false
+
+                        val armedFadeIn = playWhenReady && pendingSmoothFadeInGen == currentGen
+                        p.volume = if (armedFadeIn) 0.02f else 1.0f
+                        p.setMediaSource(hlsSource)
+                        p.prepare()
+                        if (resumePositionMs > 0L) p.seekTo(resumePositionMs)
+                        p.playWhenReady = playWhenReady
+                        synchronized(queue) {
+                            playingIndex = wantIndex
+                        }
+                        restorePlayWhenReady = false
+                        restorePositionMs = 0L
+                        preparingNote = "缓冲中…"
+                        persistQueueState()
+                        dispatchStateChanged()
+                        prefetchNextSongInQueue(wantIndex)
+                    } catch (t: Throwable) {
+                        Logx.w(TAG, "HLS MediaSource 启动异常，回落本地解密：${t.message}")
+                        WidevineSupport.recordRuntimeFailure(t)
+                        prepareAndPlay(song.uri, resumePositionMs, playWhenReady, forceLocalFallback = true)
+                    }
+                }
+            }
+            true
+        } catch (t: Throwable) {
+            if (t is InterruptedException) throw t
+            Logx.w(TAG, "HLS 流式准备跳过，回落本地解密通道：${t.message}")
+            false
+        }
+    }
+
+    private fun launchLocalFilePlayback(
+        currentGen: Long,
+        wantIndex: Int,
+        song: AppleLibrarySync.SongRow,
+        path: String,
+        offline: Boolean,
+        label: String,
+        resumePositionMs: Long,
+        playWhenReady: Boolean
+    ) {
+        main.post {
+            if (currentGen != playGeneration.get()) return@post
+            runAfterFadeOutIfNeeded(currentGen) {
+                if (currentGen != playGeneration.get()) return@runAfterFadeOutIfNeeded
+                preparing = false
+                try {
+                    val local = File(path)
+                    if (!local.exists() || local.length() < AppleCache.MIN_VALID_BYTES) {
+                        failPlayback(wantIndex, "缓存文件异常（${local.length()}B）")
+                        return@runAfterFadeOutIfNeeded
+                    }
+                    if (player == null) {
+                        appContext?.let { init(it, mediaSessionServiceClass) }
+                    }
+                    val p = player
+                    if (p == null) {
+                        failPlayback(wantIndex, "播放器未初始化")
+                        return@runAfterFadeOutIfNeeded
+                    }
+                    activePlaybackChannel = PlaybackChannel.LOCAL_FILE
+                    activeStreamBitrateLabel = label
+                    activeTrackOffline = offline
+                    activeTrackReachedReady = false
+                    activeTrackDurationHintMs = song.durationMs
+                    trackActivityReported = false
+
+                    val fileUri = Uri.fromFile(local)
+                    val md = buildMediaMetadata(song)
+                    val armedFadeIn = playWhenReady && pendingSmoothFadeInGen == currentGen
+                    p.volume = if (armedFadeIn) 0.02f else 1.0f
+                    p.setMediaItem(
+                        MediaItem.Builder().setUri(fileUri).setMediaId(song.uri).setMediaMetadata(md).build()
+                    )
+                    p.prepare()
+                    if (resumePositionMs > 0L) p.seekTo(resumePositionMs)
+                    p.playWhenReady = playWhenReady
+                    synchronized(queue) {
+                        playingIndex = wantIndex
+                    }
+                    restorePlayWhenReady = false
+                    restorePositionMs = 0L
+                    preparingNote = ""
+                    persistQueueState()
+                    dispatchStateChanged()
+                    prefetchNextSongInQueue(wantIndex)
+                } catch (t: Throwable) {
+                    Logx.e(TAG, "启动播放失败：${t.message}", t)
+                    failPlayback(wantIndex, "启动播放失败：${t.message}")
+                }
+            }
+        }
+    }
+
+    // ─────────────────────────── 单 ExoPlayer 真无缝播放（Gapless） ───────────────────────────
+
+    private fun resolveGaplessNextIndex(curIdx: Int): Int {
+        if (!PlaybackPreferences.gaplessPlaybackEnabled) return -1
+        if (repeatMode == RepeatMode.ONE) return -1
+        val n = synchronized(queue) { queue.size }
+        if (n <= 1 || curIdx !in 0 until n) return -1
+        val forward = findPlayableForward(curIdx, n)
+        if (forward >= 0) return forward
+        if (repeatMode == RepeatMode.ALL && onQueueLow == null) {
+            val wrapped = findPlayableWrapped(curIdx, 1, n)
+            if (wrapped >= 0 && wrapped != curIdx) return wrapped
+        }
+        return -1
+    }
+
+    /** 取消在途无缝预挂并剥离 ExoPlayer 尾部未播放的预挂条目（不中断当前曲目播放）。 */
+    private fun invalidateGaplessNext(reschedule: Boolean) {
+        gaplessPrepareFuture?.cancel(true)
+        gaplessPrepareFuture = null
+        gaplessPreparingKey = null
+        queuedGapless = null
+        main.removeCallbacks(gaplessCheckRunnable)
+
+        val trimAndReschedule = Runnable {
+            val p = player
+            if (p != null) {
+                val curItemIdx = p.currentMediaItemIndex
+                if (curItemIdx >= 0 && p.mediaItemCount > curItemIdx + 1) {
+                    try {
+                        p.removeMediaItems(curItemIdx + 1, p.mediaItemCount)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            if (reschedule) {
+                scheduleGaplessCheck()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            trimAndReschedule.run()
+        } else {
+            main.post(trimAndReschedule)
+        }
+    }
+
+    /**
+     * 按时机调度无缝预挂：
+     * - 下一首已有本地离线/缓存文件：零流量零 DRM 消耗，当前曲目 READY 后立即挂入；
+     * - 下一首需在线拉流或等待后台解密：在曲目剩余 ≤ 20s（或短曲 ≤ 25s）时预挂，避免用户秒切浪费流量与电量。
+     */
+    private fun scheduleGaplessCheck() {
+        val runCheck = Runnable {
+            main.removeCallbacks(gaplessCheckRunnable)
+            if (!PlaybackPreferences.gaplessPlaybackEnabled || queuedGapless != null) return@Runnable
+            val p = player ?: return@Runnable
+            if (!activeTrackReachedReady || p.playbackState != Player.STATE_READY) return@Runnable
+
+            val curIdx = synchronized(queue) { playingIndex }
+            val nextIdx = resolveGaplessNextIndex(curIdx)
+            if (nextIdx < 0) return@Runnable
+            val nextUri = synchronized(queue) { queue.getOrNull(nextIdx) } ?: return@Runnable
+            val nextSong = MusicRepository.findSong(nextUri) ?: return@Runnable
+            val nextRawId = nextSong.appleId.ifEmpty { nextUri.removePrefix("apple:") }
+
+            val hasLocal = MusicRepository.isInitialized() && (
+                MusicRepository.cache.has(nextRawId) ||
+                    (nextSong.catalogId.isNotBlank() && MusicRepository.cache.has(nextSong.catalogId))
+                )
+            if (hasLocal) {
+                maybePrepareGaplessNext()
+                return@Runnable
+            }
+
+            val dur = p.duration.takeIf { it > 0L } ?: activeTrackDurationHintMs
+            if (dur <= 0L) {
+                if (p.isPlaying) main.postDelayed(gaplessCheckRunnable, 3_000L)
+                return@Runnable
+            }
+            val pos = p.currentPosition.coerceAtLeast(0L)
+            val remaining = (dur - pos).coerceAtLeast(0L)
+            if (dur <= GAPLESS_SHORT_TRACK_THRESHOLD_MS || remaining <= GAPLESS_ONLINE_LEAD_MS) {
+                maybePrepareGaplessNext()
+            } else if (p.isPlaying) {
+                val delayMs = (remaining - GAPLESS_ONLINE_LEAD_MS + 1_000L).coerceIn(2_000L, 15_000L)
+                main.postDelayed(gaplessCheckRunnable, delayMs)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCheck.run()
+        } else {
+            main.post(runCheck)
+        }
+    }
+
+    private fun maybePrepareGaplessNext() {
+        if (!PlaybackPreferences.gaplessPlaybackEnabled || queuedGapless != null) return
+        val p = player ?: return
+        if (!activeTrackReachedReady || p.playbackState != Player.STATE_READY) return
+
+        val currentGen = playGeneration.get()
+        val curIdx = synchronized(queue) { playingIndex }
+        val nextIdx = resolveGaplessNextIndex(curIdx)
+        if (nextIdx < 0) return
+        val nextUri = synchronized(queue) { queue.getOrNull(nextIdx) } ?: return
+        val nextSong = MusicRepository.findSong(nextUri) ?: return
+
+        val prepKey = "$currentGen:$nextIdx:$nextUri"
+        if (gaplessPreparingKey == prepKey) return
+        gaplessPreparingKey = prepKey
+
+        val rawId = nextSong.appleId.ifEmpty { nextUri.removePrefix("apple:") }
+        val currentIsHls = (activePlaybackChannel == PlaybackChannel.HLS_STREAM)
+
+        gaplessPrepareFuture?.cancel(true)
+        gaplessPrepareFuture = gaplessExecutor.submit {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                if (currentGen != playGeneration.get() || Thread.currentThread().isInterrupted) return@submit
+                if (!PlaybackPreferences.gaplessPlaybackEnabled) return@submit
+
+                // 通道 1：本地离线 / 已缓存 M4A（支持 Apple iTunSMPB 采样级无缝衔接）
+                val cachedPath = MusicRepository.cache.getCachedPath(rawId, touchAccess = false)
+                    ?: nextSong.catalogId.takeIf { it.isNotBlank() && it != rawId }
+                        ?.let { MusicRepository.cache.getCachedPath(it, touchAccess = false) }
+                if (cachedPath != null) {
+                    val localFile = File(cachedPath)
+                    if (localFile.exists() && localFile.length() >= AppleCache.MIN_VALID_BYTES) {
+                        val isPinned = MusicRepository.cache.isPinned(rawId) ||
+                            (nextSong.catalogId.isNotBlank() && MusicRepository.cache.isPinned(nextSong.catalogId))
+                        val candidate = GaplessCandidate(
+                            gen = currentGen,
+                            targetQueueIndex = nextIdx,
+                            uri = nextUri,
+                            channel = PlaybackChannel.LOCAL_FILE,
+                            bitrateLabel = if (isPinned) "离线" else "缓存",
+                            offline = isPinned
+                        )
+                        val item = MediaItem.Builder()
+                            .setUri(Uri.fromFile(localFile))
+                            .setMediaId(nextSong.uri)
+                            .setMediaMetadata(buildMediaMetadata(nextSong))
+                            .setTag(candidate)
+                            .build()
+                        main.post { attachGaplessMediaItem(candidate, mediaItem = item, hlsSource = null) }
+                        return@submit
+                    }
+                }
+
+                // 通道 2：HLS Widevine 流式无缝预挂（检查设备是否支持并发 Widevine 会话）
+                val allowHlsGapless = PlaybackPreferences.hlsStreamingEnabled &&
+                    WidevineSupport.canTrySystemWidevine() &&
+                    (!currentIsHls || (!hlsConcurrentGaplessBlocked && WidevineSupport.supportsConcurrentSessions()))
+                if (allowHlsGapless && MusicRepository.isInitialized() && MusicRepository.api.isAuthorized()) {
+                    val built = buildHlsMediaSource(nextSong, rawId) { bitrateLabel ->
+                        GaplessCandidate(
+                            gen = currentGen,
+                            targetQueueIndex = nextIdx,
+                            uri = nextUri,
+                            channel = PlaybackChannel.HLS_STREAM,
+                            bitrateLabel = bitrateLabel,
+                            offline = false
+                        )
+                    }
+                    if (built != null && currentGen == playGeneration.get() && !Thread.currentThread().isInterrupted) {
+                        val (hlsSource, _, tagObj) = built
+                        val candidate = tagObj as GaplessCandidate
+                        main.post { attachGaplessMediaItem(candidate, mediaItem = null, hlsSource = hlsSource) }
+                        return@submit
+                    }
+                }
+
+                // 通道 3（非 HLS 模式下后台缓存仍在下载中）：短暂延迟后重试检测缓存落盘
+                main.post {
+                    if (gaplessPreparingKey == prepKey) {
+                        gaplessPreparingKey = null
+                    }
+                    if (currentGen == playGeneration.get() &&
+                        queuedGapless == null &&
+                        player?.isPlaying == true
+                    ) {
+                        main.removeCallbacks(gaplessCheckRunnable)
+                        main.postDelayed(gaplessCheckRunnable, 3_000L)
+                    }
+                }
+            } catch (t: Throwable) {
+                if (t !is InterruptedException) {
+                    Logx.w(TAG, "Gapless 预挂跳过 ($nextUri)：${t.message}")
+                }
+                main.post {
+                    if (gaplessPreparingKey == prepKey) {
+                        gaplessPreparingKey = null
+                    }
+                }
+            }
+        }
+    }
+
+    private fun attachGaplessMediaItem(
+        candidate: GaplessCandidate,
+        mediaItem: MediaItem?,
+        hlsSource: HlsMediaSource?
+    ) {
+        if (candidate.gen != playGeneration.get() ||
+            !PlaybackPreferences.gaplessPlaybackEnabled ||
+            queuedGapless != null
+        ) {
+            return
+        }
+        val p = player ?: return
+        if (!activeTrackReachedReady || p.playbackState != Player.STATE_READY) return
+
+        val curIdx = synchronized(queue) { playingIndex }
+        val expectedNext = resolveGaplessNextIndex(curIdx)
+        val expectedUri = synchronized(queue) { queue.getOrNull(expectedNext) }
+        if (expectedNext != candidate.targetQueueIndex || expectedUri != candidate.uri) {
+            gaplessPreparingKey = null
+            scheduleGaplessCheck()
+            return
+        }
+
+        try {
+            val curItemIdx = p.currentMediaItemIndex
+            if (curItemIdx >= 0 && p.mediaItemCount > curItemIdx + 1) {
+                p.removeMediaItems(curItemIdx + 1, p.mediaItemCount)
+            }
+            when {
+                hlsSource != null -> p.addMediaSource(hlsSource)
+                mediaItem != null -> p.addMediaItem(mediaItem)
+                else -> return
+            }
+            queuedGapless = candidate
+            Logx.i(
+                TAG,
+                "Gapless 已预挂下一首 [index=${candidate.targetQueueIndex} channel=${candidate.channel} ${candidate.bitrateLabel}] ${candidate.uri}"
+            )
+        } catch (t: Throwable) {
+            gaplessPreparingKey = null
+            Logx.w(TAG, "Gapless 附加到 ExoPlayer 失败：${t.message}")
+        }
+    }
+
+    private fun handleGaplessAutoTransition(p: ExoPlayer, candidate: GaplessCandidate) {
+        cancelVolumeFade(restoreUnity = true)
+        val prevDuration = activeTrackDurationHintMs.takeIf { it > 0L }
+            ?: currentSong()?.durationMs
+            ?: 0L
+        reportTrackEnd(PlayActivityManager.END_REASON_NATURAL, overridePositionMs = prevDuration)
+
+        gaplessPrepareFuture?.cancel(true)
+        gaplessPrepareFuture = null
+        gaplessPreparingKey = null
+        queuedGapless = null
+        main.removeCallbacks(gaplessCheckRunnable)
+        playGeneration.incrementAndGet()
+
+        val newIdx = synchronized(queue) {
+            val resolved = when {
+                queue.getOrNull(candidate.targetQueueIndex) == candidate.uri -> candidate.targetQueueIndex
+                else -> queue.indexOf(candidate.uri)
+            }
+            if (resolved >= 0) {
+                playingIndex = resolved
+                queueIndex = resolved
+            }
+            resolved
+        }
+        activePlaybackChannel = candidate.channel
+        activeStreamBitrateLabel = candidate.bitrateLabel
+        activeTrackOffline = candidate.offline
+        activeTrackReachedReady = (p.playbackState == Player.STATE_READY)
+        activeTrackDurationHintMs = p.duration.takeIf { it > 0L } ?: currentSong()?.durationMs ?: 0L
+        preparing = false
+        preparingNote = ""
+        lastIoRetryUri = null
+        lastStreamFallbackUri = null
+        consecutiveFailures = 0
+        trackActivityReported = false
+
+        // 释放上一首已播完的 MediaSource 与 Widevine DRM 会话（不打断当前新曲目播放）
+        main.post {
+            val curItemIdx = p.currentMediaItemIndex
+            if (curItemIdx > 0) {
+                try {
+                    p.removeMediaItems(0, curItemIdx)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        Logx.i(
+            TAG,
+            "Gapless 无缝切换完成 -> index=$newIdx (${currentSong()?.title.orEmpty()}) [${candidate.bitrateLabel}]"
+        )
+        if (p.isPlaying) {
+            reportTrackStartIfNeeded()
+        }
+        persistQueueState()
+        dispatchStateChanged()
+        notifyIfQueueLow()
+        if (newIdx >= 0) {
+            prefetchNextSongInQueue(newIdx)
+        }
+        scheduleGaplessCheck()
+    }
+
+    // ─────────────────────────── 轻量 Smooth Skip（单播放器淡出淡入） ───────────────────────────
+
+    private fun cancelVolumeFade(restoreUnity: Boolean) {
+        val runCancel = Runnable {
+            activeVolumeFadeRunnable?.let { main.removeCallbacks(it) }
+            activeVolumeFadeRunnable = null
+            deferredLaunchRunnable?.let { main.removeCallbacks(it) }
+            deferredLaunchRunnable = null
+            fadeOutInProgress = false
+            fadeOutUntilElapsedMs = 0L
+            pendingSmoothFadeInGen = -1L
+            if (restoreUnity) {
+                try {
+                    player?.volume = 1.0f
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCancel.run()
+        } else {
+            main.post(runCancel)
+        }
+    }
+
+    private fun startSmoothFadeOutForSkip(p: ExoPlayer) {
+        val runFadeOut = Runnable {
+            activeVolumeFadeRunnable?.let { main.removeCallbacks(it) }
+            activeVolumeFadeRunnable = null
+            deferredLaunchRunnable?.let { main.removeCallbacks(it) }
+            deferredLaunchRunnable = null
+
+            val startVol = runCatching { p.volume }.getOrDefault(1.0f).coerceIn(0.05f, 1.0f)
+            val startAt = SystemClock.elapsedRealtime()
+            fadeOutInProgress = true
+            fadeOutUntilElapsedMs = startAt + SMOOTH_SKIP_FADE_OUT_MS
+
+            val ticker = object : Runnable {
+                override fun run() {
+                    if (activeVolumeFadeRunnable !== this) return
+                    val elapsed = (SystemClock.elapsedRealtime() - startAt).coerceAtLeast(0L)
+                    val t = (elapsed.toFloat() / SMOOTH_SKIP_FADE_OUT_MS.toFloat()).coerceIn(0f, 1f)
+                    if (t >= 1f || !p.isPlaying) {
+                        activeVolumeFadeRunnable = null
+                        fadeOutInProgress = false
+                        fadeOutUntilElapsedMs = 0L
+                        try {
+                            p.volume = 0f
+                            p.pause()
+                        } catch (_: Throwable) {
+                        }
+                        val nextLaunch = deferredLaunchRunnable
+                        deferredLaunchRunnable = null
+                        nextLaunch?.run()
+                    } else {
+                        val remain = 1f - t
+                        try {
+                            p.volume = (startVol * remain * remain).coerceIn(0f, 1f)
+                        } catch (_: Throwable) {
+                        }
+                        main.postDelayed(this, SMOOTH_SKIP_STEP_MS)
+                    }
+                }
+            }
+            activeVolumeFadeRunnable = ticker
+            ticker.run()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runFadeOut.run()
+        } else {
+            main.post(runFadeOut)
+        }
+    }
+
+    /** 若旧曲仍在短暂淡出窗口内，挂起新曲切换直到淡出结束（最多 ~220ms），避免硬切爆音。 */
+    private fun runAfterFadeOutIfNeeded(expectedGen: Long, action: () -> Unit) {
+        if (fadeOutInProgress) {
+            val remaining = (fadeOutUntilElapsedMs - SystemClock.elapsedRealtime())
+                .coerceIn(0L, SMOOTH_SKIP_FADE_OUT_MS)
+            if (remaining > 16L) {
+                deferredLaunchRunnable?.let { main.removeCallbacks(it) }
+                deferredLaunchRunnable = Runnable {
+                    deferredLaunchRunnable = null
+                    if (expectedGen == playGeneration.get()) {
+                        action()
+                    }
+                }
+                return
+            }
+        }
+        // 清理残余淡出状态（但保留当前代的 pendingSmoothFadeInGen）
+        val wasFadingOut = fadeOutInProgress
+        activeVolumeFadeRunnable?.let { main.removeCallbacks(it) }
+        activeVolumeFadeRunnable = null
+        deferredLaunchRunnable?.let { main.removeCallbacks(it) }
+        deferredLaunchRunnable = null
+        fadeOutInProgress = false
+        fadeOutUntilElapsedMs = 0L
+        if (wasFadingOut) {
+            try {
+                player?.pause()
+            } catch (_: Throwable) {
+            }
+        }
+        action()
+    }
+
+    private fun startSmoothFadeInIfArmed(p: ExoPlayer) {
+        val armed = pendingSmoothFadeInGen == playGeneration.get() && PlaybackPreferences.smoothSkipEnabled
+        if (!armed) {
+            // 防静音卡死守卫：非淡出状态且不在淡入包络中时，强制确保满音量 1.0f
+            if (!fadeOutInProgress && activeVolumeFadeRunnable == null) {
+                try {
+                    if (p.volume < 0.99f) p.volume = 1.0f
+                } catch (_: Throwable) {
+                }
+            }
+            return
+        }
+        pendingSmoothFadeInGen = -1L
+        activeVolumeFadeRunnable?.let { main.removeCallbacks(it) }
+        activeVolumeFadeRunnable = null
+
+        val startAt = SystemClock.elapsedRealtime()
+        val ticker = object : Runnable {
+            override fun run() {
+                if (activeVolumeFadeRunnable !== this) return
+                val elapsed = (SystemClock.elapsedRealtime() - startAt).coerceAtLeast(0L)
+                val t = (elapsed.toFloat() / SMOOTH_SKIP_FADE_IN_MS.toFloat()).coerceIn(0f, 1f)
+                if (t >= 1f || !p.isPlaying) {
+                    activeVolumeFadeRunnable = null
+                    try {
+                        p.volume = 1.0f
+                    } catch (_: Throwable) {
+                    }
+                } else {
+                    val easeOut = 1f - (1f - t) * (1f - t)
+                    try {
+                        p.volume = (0.02f + 0.98f * easeOut).coerceIn(0.02f, 1.0f)
+                    } catch (_: Throwable) {
+                    }
+                    main.postDelayed(this, SMOOTH_SKIP_STEP_MS)
+                }
+            }
+        }
+        activeVolumeFadeRunnable = ticker
+        ticker.run()
+    }
+
+    private fun buildMediaMetadata(song: AppleLibrarySync.SongRow): MediaMetadata =
+        MediaMetadata.Builder()
+            .setTitle(song.title)
+            .setArtist(song.artist)
+            .setAlbumTitle(song.album)
+            .apply {
+                if (song.coverUrl.isNotEmpty()) {
+                    setArtworkUri(Uri.parse(song.coverUrl))
+                }
+            }
+            .build()
 
     private fun acquireTempWakeLock(): PowerManager.WakeLock? {
         return try {
@@ -983,43 +2449,91 @@ object PlaybackEngine {
     }
 
     private fun prefetchNextSongInQueue(currentIndex: Int) {
-        // 即使当前是队列最后一首，也要修剪窗口外旧临时缓存
         pruneCacheAround(currentIndex)
 
-        val nextUri = synchronized(queue) {
-            val nextIndex = currentIndex + 1
-            if (nextIndex in 0 until queue.size) queue[nextIndex] else null
-        } ?: return
-
-        val song = MusicRepository.findSong(nextUri)
-        val rawId = song?.appleId?.takeIf { it.isNotEmpty() } ?: nextUri.removePrefix("apple:")
-        val isLibrary = song?.isLibrary ?: rawId.startsWith("i.")
-        val metadata = song?.let {
-            AppleCache.SongMetadata(title = it.title, artist = it.artist, album = it.album)
+        val upcomingUris = synchronized(queue) {
+            (1..3).mapNotNull { offset ->
+                val idx = currentIndex + offset
+                if (idx in 0 until queue.size) queue[idx] else null
+            }
         }
-        Logx.i(TAG, "正在后台预加载下一首: $nextUri (${song?.title ?: ""})")
+        if (upcomingUris.isEmpty()) return
+
+        val api = if (MusicRepository.isInitialized()) MusicRepository.api else null
+        // 1) 静默预热队列后 1~3 首的 30 分钟 WebPlayback 资产，实现秒切
+        if (api != null && api.isAuthorized()) {
+            for (u in upcomingUris) {
+                val row = MusicRepository.findSong(u)
+                val rawId = row?.appleId?.takeIf { it.isNotEmpty() } ?: u.removePrefix("apple:")
+                val isLibrary = row?.isLibrary ?: rawId.startsWith("i.")
+                if (!MusicRepository.cache.has(rawId)) {
+                    WebPlaybackCache.warmAsync(api, rawId, isLibrary)
+                }
+            }
+        }
+
+        // 2) 预取下一首歌词；仅在非 HLS 流式模式下预先整首下载解码到临时缓存
+        val nextUri = upcomingUris.first()
         onPrefetchLyrics?.invoke(nextUri)
-        MusicRepository.cache.preload(rawId, isLibrary, metadata)
+
+        val useHls = PlaybackPreferences.hlsStreamingEnabled && WidevineSupport.canTrySystemWidevine()
+        if (!useHls) {
+            val song = MusicRepository.findSong(nextUri)
+            val rawId = song?.appleId?.takeIf { it.isNotEmpty() } ?: nextUri.removePrefix("apple:")
+            val isLibrary = song?.isLibrary ?: rawId.startsWith("i.")
+            val metadata = song?.let {
+                AppleCache.SongMetadata(title = it.title, artist = it.artist, album = it.album)
+            }
+            Logx.i(TAG, "正在后台预加载下一首本地缓存: $nextUri (${song?.title ?: ""})")
+            MusicRepository.cache.preload(rawId, isLibrary, metadata)
+        }
     }
 
     private fun failPlayback(wantIndex: Int, reason: String) {
+        cancelVolumeFade(restoreUnity = true)
         preparing = false
-        preparingNote = "无法播放：$reason"
         val badUri = synchronized(queue) { queue.getOrNull(wantIndex) }
         markBad(badUri)
+        consecutiveFailures++
+        player?.stop()
+
+        val n = synchronized(queue) { queue.size }
+        val nextPlayable = findPlayableForward(wantIndex, n)
+        if (consecutiveFailures < MAX_CONSECUTIVE_FAILURES && nextPlayable >= 0) {
+            preparingNote = "跳过无法播放曲目（$reason）"
+            Logx.w(TAG, "播放失败 ($consecutiveFailures/$MAX_CONSECUTIVE_FAILURES)，自动跳往 index=$nextPlayable：$reason")
+            dispatchStateChanged()
+            val expectedGen = playGeneration.get()
+            main.postDelayed({
+                if (playGeneration.get() == expectedGen) {
+                    playAt(nextPlayable, allowSmoothSkip = false)
+                }
+            }, 600L)
+            return
+        }
+
+        preparingNote = if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+            "连续多首无法播放，已停止"
+        } else {
+            "无法播放：$reason"
+        }
         synchronized(queue) {
             queueIndex = if (playingIndex >= 0) playingIndex else wantIndex
         }
-        player?.stop()
-        Logx.w(TAG, "播放失败，当前曲目回退到 index=$queueIndex（原因：$reason）")
+        Logx.w(TAG, "播放停止，index=$queueIndex（原因：$reason，连续失败=$consecutiveFailures）")
         persistQueueState()
         dispatchStateChanged()
     }
 
     private fun restoreQueueState() {
         val context = appContext ?: return
-        val encoded = context.getSharedPreferences(PLAYBACK_PREFERENCES, Context.MODE_PRIVATE)
-            .getString(PLAYBACK_STATE_KEY, null) ?: return
+        val sp = context.getSharedPreferences(PLAYBACK_PREFERENCES, Context.MODE_PRIVATE)
+        repeatMode = sp.getString(KEY_REPEAT_MODE, null)?.let {
+            runCatching { RepeatMode.valueOf(it) }.getOrNull()
+        } ?: RepeatMode.OFF
+        shuffleEnabled = sp.getBoolean(KEY_SHUFFLE_ENABLED, false)
+
+        val encoded = sp.getString(PLAYBACK_STATE_KEY, null) ?: return
         try {
             val snapshot = JSONObject(encoded)
             val uris = ArrayList<String>()
@@ -1110,10 +2624,20 @@ object PlaybackEngine {
     }
 
     fun release() {
+        reportTrackEnd(PlayActivityManager.END_REASON_PAUSE)
+        PlayActivityManager.flush()
         playGeneration.incrementAndGet()
         activePrepareFuture?.cancel(true)
         activePrepareFuture = null
+        cancelVolumeFade(restoreUnity = false)
+        gaplessPrepareFuture?.cancel(true)
+        gaplessPrepareFuture = null
+        gaplessPreparingKey = null
+        queuedGapless = null
+        activeTrackReachedReady = false
+        activeTrackDurationHintMs = 0L
         preparing = false
+        main.removeCallbacks(gaplessCheckRunnable)
         main.removeCallbacks(persistSnapshotRunnable)
         persistQueueState()
         releaseSelfController()

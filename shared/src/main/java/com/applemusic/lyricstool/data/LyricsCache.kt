@@ -209,6 +209,7 @@ class LyricsCache(context: Context) {
                     .put("end", line.endMs)
                     .put("text", line.text)
                     .put("translation", line.translation ?: JSONObject.NULL)
+                    .put("romanization", line.romanization ?: JSONObject.NULL)
                     .put("key", line.key ?: JSONObject.NULL)
                     .put("words", words)
             )
@@ -220,6 +221,7 @@ class LyricsCache(context: Context) {
             .put("cachedAt", System.currentTimeMillis())
             .put("synced", fetched.lyrics.synced)
             .put("kind", fetched.lyrics.kind)
+            .put("instrumental", fetched.lyrics.isInstrumental)
             .put("lines", lines)
             .toString()
     }
@@ -245,11 +247,17 @@ class LyricsCache(context: Context) {
                 text = line.getString("text"),
                 words = words,
                 translation = line.optionalString("translation"),
-                key = line.optionalString("key")
+                key = line.optionalString("key"),
+                romanization = line.optionalString("romanization")
             )
         }
         return FetchedLyrics(
-            lyrics = Lyrics(lines, json.getBoolean("synced"), json.optString("kind")),
+            lyrics = Lyrics(
+                lines = lines,
+                synced = json.getBoolean("synced"),
+                kind = json.optString("kind"),
+                isInstrumental = json.optBoolean("instrumental", false)
+            ),
             ttml = null,
             translationWarning = null,
             qqQrcDebugText = null

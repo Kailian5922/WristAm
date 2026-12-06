@@ -588,7 +588,8 @@ private fun AppleMusicLyricLineItem(
     positionProvider: () -> Long,
     fontScaleFactor: Float,
     fontFamily: FontFamily,
-    showTranslation: Boolean,
+    subtitleMode: com.applemusic.android.apple.PlaybackPreferences.LyricsSubtitleMode,
+    reduceEffects: Boolean,
     isUserBrowsingLyrics: Boolean,
     accentColor: Color,
     onActiveItemMeasured: (Int) -> Unit,
@@ -622,11 +623,15 @@ private fun AppleMusicLyricLineItem(
         label = "lyricAlpha"
     )
 
-    val targetBlurDp = computeLyricBlurRadiusDp(
-        isSynced = isSynced,
-        isUserBrowsingLyrics = isUserBrowsingLyrics,
-        distanceFromActive = distanceFromActive
-    )
+    val targetBlurDp = if (reduceEffects) {
+        0f
+    } else {
+        computeLyricBlurRadiusDp(
+            isSynced = isSynced,
+            isUserBrowsingLyrics = isUserBrowsingLyrics,
+            distanceFromActive = distanceFromActive
+        )
+    }
     val blurDpState = animateFloatAsState(
         targetValue = targetBlurDp,
         animationSpec = tween(
@@ -653,7 +658,7 @@ private fun AppleMusicLyricLineItem(
                 alpha = alphaState.value
                 transformOrigin = TransformOrigin.Center
                 val blurPx = blurDpState.value * density
-                renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
+                renderEffect = if (!reduceEffects && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
                     BlurEffect(
                         radiusX = blurPx,
                         radiusY = blurPx,
@@ -715,11 +720,18 @@ private fun AppleMusicLyricLineItem(
                 )
             }
 
-            val translation = line.translation
-            if (showTranslation && !translation.isNullOrBlank()) {
+            val subtitleText = when (subtitleMode) {
+                com.applemusic.android.apple.PlaybackPreferences.LyricsSubtitleMode.TRANSLATION ->
+                    line.translation
+                com.applemusic.android.apple.PlaybackPreferences.LyricsSubtitleMode.ROMANIZATION ->
+                    line.romanization
+                com.applemusic.android.apple.PlaybackPreferences.LyricsSubtitleMode.OFF ->
+                    null
+            }
+            if (!subtitleText.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = translation,
+                    text = subtitleText,
                     textAlign = TextAlign.Center,
                     style = TextStyle(
                         fontFamily = fontFamily,
@@ -750,11 +762,13 @@ private fun WearLyricsPage(
     positionProvider: () -> Long,
     activeLineIndex: Int,
     isUserBrowsingLyrics: Boolean,
-    showTranslation: Boolean,
+    subtitleMode: com.applemusic.android.apple.PlaybackPreferences.LyricsSubtitleMode,
+    reduceEffects: Boolean,
     fontScaleFactor: Float,
     fontFamily: FontFamily,
     accentColor: Color,
     onLyricLineClick: (LyricLine) -> Unit,
+    onHeaderClick: () -> Unit,
     onDragStateChanged: (Boolean) -> Unit,
     pageState: WearLyricsPageState,
     modifier: Modifier = Modifier
@@ -785,7 +799,7 @@ private fun WearLyricsPage(
             isUserBrowsingLyrics,
             viewportHeightDp,
             fontScaleFactor,
-            showTranslation
+            subtitleMode
         ) {
             if (isVisible && isSynced && !isUserBrowsingLyrics && lyrics.isNotEmpty() && activeLineIndex >= 0) {
                 pageState.smoothCenterOnItem(
@@ -827,11 +841,15 @@ private fun WearLyricsPage(
                 val headerSong = song!!
                 item(key = "lyrics_song_header_${headerSong.id}") {
                     val headerDistance = if (isSynced && activeLineIndex >= 0) activeLineIndex + 1 else 0
-                    val headerTargetBlurDp = computeLyricBlurRadiusDp(
-                        isSynced = isSynced,
-                        isUserBrowsingLyrics = isUserBrowsingLyrics,
-                        distanceFromActive = headerDistance
-                    )
+                    val headerTargetBlurDp = if (reduceEffects) {
+                        0f
+                    } else {
+                        computeLyricBlurRadiusDp(
+                            isSynced = isSynced,
+                            isUserBrowsingLyrics = isUserBrowsingLyrics,
+                            distanceFromActive = headerDistance
+                        )
+                    }
                     val headerBlurDpState = animateFloatAsState(
                         targetValue = headerTargetBlurDp,
                         animationSpec = tween(
@@ -846,7 +864,7 @@ private fun WearLyricsPage(
                             .fillMaxWidth()
                             .graphicsLayer {
                                 val blurPx = headerBlurDpState.value * density
-                                renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
+                                renderEffect = if (!reduceEffects && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
                                     BlurEffect(
                                         radiusX = blurPx,
                                         radiusY = blurPx,
@@ -856,6 +874,7 @@ private fun WearLyricsPage(
                                     null
                                 }
                             }
+                            .clickable(onClick = onHeaderClick)
                             .padding(bottom = 10.dp)
                     ) {
                         Text(
@@ -905,7 +924,8 @@ private fun WearLyricsPage(
                     positionProvider = positionProvider,
                     fontScaleFactor = fontScaleFactor,
                     fontFamily = fontFamily,
-                    showTranslation = showTranslation,
+                    subtitleMode = subtitleMode,
+                    reduceEffects = reduceEffects,
                     isUserBrowsingLyrics = isUserBrowsingLyrics,
                     accentColor = accentColor,
                     onActiveItemMeasured = { heightPx ->
@@ -922,11 +942,10 @@ private fun WearLyricsPage(
  * 完整级现代 Wear OS 逐字歌词界面：
  * - 响应式播放状态与 seek 修订监听；
  * - 绘制期 30fps 平滑逐字扫光，列表零重组；
- * - 以当前播放行为焦点向上下逐行递增景深模糊，触摸拖动或表冠/表圈滑动时即时解除模糊；
+ * - 以当前播放行为焦点向上下逐行递增景深模糊（省电/高温时自动降级关闭）；
+ * - 支持译文 / 罗马音 / 关闭 三态副行歌词切换；
  * - 播放行精确居中停靠于屏幕垂直正中央（50% 视口中点）；
- * - 原生 Wear OS 表冠 / 三星模拟与物理表圈滚动（rotaryScrollable + 惯性滑动 + 三星触觉反馈 + 分层焦点协同）；
- * - 拖动或表冠惯性滚动完全停止后再计时 3.5 秒自动回正；
- * - 保持用户偏好的紧凑行距、强调色高亮与动态专辑模糊背景。
+ * - 原生 Wear OS 表冠 / 三星模拟与物理表圈滚动（rotaryScrollable + 惯性滑动 + 3.5s 回正）。
  */
 @Composable
 fun LyricsScreen(
@@ -935,6 +954,13 @@ fun LyricsScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val powerState by com.applemusic.android.sys.PowerMonitor.state.collectAsStateWithLifecycle()
+    val prefsState by com.applemusic.android.apple.PlaybackPreferences.state.collectAsStateWithLifecycle()
+    val reduceEffects = when (prefsState.reduceEffectsMode) {
+        com.applemusic.android.apple.PlaybackPreferences.ReduceEffectsMode.ON -> true
+        com.applemusic.android.apple.PlaybackPreferences.ReduceEffectsMode.OFF -> false
+        com.applemusic.android.apple.PlaybackPreferences.ReduceEffectsMode.AUTO -> powerState.autoReduceEffects
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppResumed by remember { mutableStateOf(true) }
 
@@ -958,6 +984,7 @@ fun LyricsScreen(
     val lyricsObj = state.lyrics
     val lines = lyricsObj?.lines.orEmpty()
     val isSynced = lyricsObj?.synced == true
+    val hasSubtitleTrack = lyricsObj != null && (lyricsObj.hasTranslation() || lyricsObj.hasRomanization())
 
     val activeLineIndex by remember(lines, isSynced) {
         derivedStateOf {
@@ -1070,7 +1097,7 @@ fun LyricsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
-                        if (state.song != null) {
+                        if (state.song != null && lyricsObj?.isInstrumental != true) {
                             Spacer(modifier = Modifier.height(8.dp))
                             FilledTonalButton(onClick = viewModel::retry) {
                                 Text("重试加载")
@@ -1089,7 +1116,8 @@ fun LyricsScreen(
                         positionProvider = { smoothPositionState.value },
                         activeLineIndex = activeLineIndex,
                         isUserBrowsingLyrics = isUserBrowsingLyrics,
-                        showTranslation = true,
+                        subtitleMode = state.subtitleMode,
+                        reduceEffects = reduceEffects,
                         fontScaleFactor = 1.15f,
                         fontFamily = PlusJakartaSansFontFamily,
                         accentColor = accentColor,
@@ -1099,6 +1127,9 @@ fun LyricsScreen(
                                 resumeTracking()
                             }
                         },
+                        onHeaderClick = {
+                            if (hasSubtitleTrack) viewModel.cycleSubtitleMode()
+                        },
                         onDragStateChanged = ::handleDragChanged,
                         pageState = pageState,
                         modifier = Modifier.fillMaxSize()
@@ -1106,7 +1137,7 @@ fun LyricsScreen(
                 }
             }
 
-            // 手动翻看同步歌词时，在页码指示器上方呈现回正胶囊（不遮挡底部三点）
+            // 手动翻看同步歌词时，在页码指示器上方呈现回正胶囊 + 副行切换胶囊（不遮挡底部三点）
             if (isSynced && isUserBrowsingLyrics && lines.isNotEmpty() && activeLineIndex >= 0) {
                 Box(
                     modifier = Modifier
@@ -1115,19 +1146,32 @@ fun LyricsScreen(
                     contentAlignment = Alignment.BottomCenter
                 ) {
                     val headerOffset = if (state.song?.title?.isNotBlank() == true) 1 else 0
-                    FilledTonalButton(
-                        onClick = {
-                            resumeTracking()
-                            coroutineScope.launch {
-                                pageState.smoothCenterOnItem(
-                                    listItemIndex = activeLineIndex + headerOffset,
-                                    totalItems = lines.size + headerOffset
-                                )
-                            }
-                        },
-                        modifier = Modifier.height(32.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("回到正在播放", fontSize = 11.sp)
+                        FilledTonalButton(
+                            onClick = {
+                                resumeTracking()
+                                coroutineScope.launch {
+                                    pageState.smoothCenterOnItem(
+                                        listItemIndex = activeLineIndex + headerOffset,
+                                        totalItems = lines.size + headerOffset
+                                    )
+                                }
+                            },
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("回正", fontSize = 11.sp)
+                        }
+                        if (hasSubtitleTrack) {
+                            FilledTonalButton(
+                                onClick = { viewModel.cycleSubtitleMode() },
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text(state.subtitleMode.label, fontSize = 11.sp)
+                            }
+                        }
                     }
                 }
             }

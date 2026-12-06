@@ -66,7 +66,84 @@ fun RadioStationsScreen(
                 }
             }
 
-            if (state.loadingRecommendations) {
+            if (state.recentStations.isNotEmpty()) {
+                item(key = "radio_recent_hdr") {
+                    ListHeader(modifier = Modifier.fillMaxWidth()) {
+                        Text("最近收听", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                itemsIndexed(
+                    items = state.recentStations,
+                    key = { _, st -> "recent_${st.id}" }
+                ) { _, station ->
+                    val isPlaying = station.id == state.activeStationId
+                    val isStarting = station.id == state.startingStationId
+                    Card(
+                        onClick = {
+                            viewModel.startStation(station.id, station.title, onStarted, onToast)
+                        },
+                        enabled = !state.isStarting,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (station.artwork.isNotBlank()) {
+                                AsyncImage(
+                                    model = station.artwork,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = station.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (station.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = station.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isPlaying) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "播放中",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else if (isStarting) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "启动中…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.loadingRecommendations && state.recentStations.isEmpty() && state.recommendedStations.isEmpty()) {
                 item(key = "radio_loading_rec") {
                     Text(
                         text = "加载推荐电台中…",

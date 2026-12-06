@@ -2,6 +2,7 @@ package com.applemusic.lyricstool.wear.data
 
 import android.content.Context
 import com.applemusic.android.apple.MusicRepository
+import com.applemusic.android.apple.PageCache
 import com.applemusic.android.apple.ShelfItem
 import com.applemusic.android.util.Logx
 import com.applemusic.lyricstool.wear.WearRadioPlayback
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 data class PresetStation(
     val id: String,
@@ -20,6 +22,7 @@ data class PresetStation(
 )
 
 data class RadioRecommendationsState(
+    val recentStations: List<ShelfItem> = emptyList(),
     val stations: List<ShelfItem> = emptyList(),
     val loading: Boolean = false,
     val loadedOnce: Boolean = false
@@ -40,11 +43,33 @@ class RadioRepository(
         if (!force && (current.loading || current.loadedOnce)) return
         if (!MusicRepository.isInitialized() || !MusicRepository.api.isAuthorized()) return
 
-        _recommendations.value = current.copy(loading = true)
+        // Stale-While-Revalidate：秒开上次缓存的电台推荐与最近电台
+        if (!current.loadedOnce) {
+            PageCache.get(CACHE_KEY)?.let { cached ->
+                runCatching {
+                    val root = JSONObject(cached.json)
+                    val rec = RecentRepository.decodeShelfItems(root.optJSONArray("recommended"))
+                    val recent = RecentRepository.decodeShelfItems(root.optJSONArray("recent"))
+                    if (rec.isNotEmpty() || recent.isNotEmpty()) {
+                        _recommendations.value = RadioRecommendationsState(
+                            recentStations = recent,
+                            stations = rec,
+                            loading = !cached.isFresh(FRESH_TTL_MS),
+                            loadedOnce = true
+                        )
+                        if (!force && cached.isFresh(FRESH_TTL_MS)) return
+                    }
+                }
+            }
+        }
+
+        _recommendations.value = _recommendations.value.copy(loading = true)
         try {
-            val items = withContext(Dispatchers.IO) {
-                val shelves = MusicRepository.api.getRecommendations()
-                val stationShelves = MusicRepository.api.stationsFrom(shelves)
+            val (recentItems, recItems) = withContext(Dispatchers.IO) {
+                val api = MusicRepository.api
+                val recent = runCatching { api.getRecentRadioStations(12) }.getOrDefault(emptyList())
+                val shelves = runCatching { api.getRecommendations() }.getOrDefault(emptyList())
+                val stationShelves = api.stationsFrom(shelves)
                 val out = ArrayList<ShelfItem>()
                 val seen = HashSet<String>()
                 for (shelf in stationShelves) {
@@ -54,10 +79,18 @@ class RadioRepository(
                         }
                     }
                 }
-                out
+                recent to out
+            }
+            if (recentItems.isNotEmpty() || recItems.isNotEmpty()) {
+                val payload = JSONObject()
+                    .put("recent", RecentRepository.encodeShelfItems(recentItems))
+                    .put("recommended", RecentRepository.encodeShelfItems(recItems))
+                    .toString()
+                PageCache.put(CACHE_KEY, payload)
             }
             _recommendations.value = RadioRecommendationsState(
-                stations = items,
+                recentStations = recentItems,
+                stations = recItems,
                 loading = false,
                 loadedOnce = true
             )
@@ -84,8 +117,56 @@ class RadioRepository(
         }
     }
 
+    /** 以任意歌曲为种子创建 Apple Music 个性化电台并立即起播。 */
+    suspend fun startRadioFromSong(songId: String, catalogId: String): Result<Int> {
+        return try {
+            if (!MusicRepository.isInitialized() || !MusicRepository.api.isAuthorized()) {
+                return Result.failure(IllegalStateException("请先登录 Apple Music"))
+            }
+            val stationId = withContext(Dispatchers.IO) {
+                val api = MusicRepository.api
+                val cleanCat = catalogId.trim().ifBlank {
+                    val bare = songId.removePrefix("apple:").trim()
+                    if (bare.startsWith("i.")) api.librarySongCatalogId(bare) else bare
+                }
+                if (cleanCat.isBlank()) error("无法解析该歌曲的目录 ID")
+                api.getItemStation("songs", cleanCat)
+                    ?: error("Apple Music 暂不支持以此歌曲创建电台")
+            }
+            startStation(stationId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** 以目录艺人为种子创建 Apple Music 艺人专属电台并立即起播。 */
+    suspend fun startRadioFromArtist(artistId: String): Result<Int> {
+        return try {
+            if (!MusicRepository.isInitialized() || !MusicRepository.api.isAuthorized()) {
+                return Result.failure(IllegalStateException("请先登录 Apple Music"))
+            }
+            val cleanId = artistId.trim()
+            if (cleanId.isBlank()) {
+                return Result.failure(IllegalArgumentException("缺少艺人 ID"))
+            }
+            val stationId = withContext(Dispatchers.IO) {
+                MusicRepository.api.getItemStation("artists", cleanId)
+                    ?: error("Apple Music 暂不支持为该歌手创建电台")
+            }
+            startStation(stationId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     companion object {
         private const val TAG = "RadioRepository"
+        private const val CACHE_KEY = "radio-recommendations"
+        private const val FRESH_TTL_MS = 5 * 60 * 1000L
 
         val CorePresetStations = listOf(
             PresetStation("ra.u-personal", "我的个性电台", "根据你的音乐喜好量身定制"),

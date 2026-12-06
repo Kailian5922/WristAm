@@ -51,6 +51,7 @@ class WearMusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        com.applemusic.android.apple.PlayActivityManager.flush()
         PlaybackEngine.release()
         super.onDestroy()
     }

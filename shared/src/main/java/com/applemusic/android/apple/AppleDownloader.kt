@@ -84,15 +84,16 @@ object AppleDownloader {
         }
         try {
             checkNotInterrupted()
-            // ① 拿播放资产
+            // ① 拿播放资产（优先复用 30 分钟 WebPlayback 预热缓存）
             report(Stage.RESOLVING, 2, "解析播放地址")
-            val wb = api.getWebPlayback(songId, isLibrary)
-            val target = pickAsset(wb.assets)
+            val wb = WebPlaybackCache.resolve(api, songId, isLibrary)
+            val preferLow = PlaybackPreferences.preferLowBitrate()
+            val target = pickAsset(wb.assets, preferLowBitrate = preferLow)
             if (target == null || target.url.isEmpty()) {
                 throw RuntimeException("该歌曲没有可用的音频资源（可能需要订阅）")
             }
             val catalogId = if (wb.songId.isNotEmpty()) wb.songId else songId
-            Logx.i(TAG, "asset flavor=${target.flavor} libraryId=$songId catalogId=$catalogId")
+            Logx.i(TAG, "asset flavor=${target.flavor} lowBitrate=$preferLow libraryId=$songId catalogId=$catalogId")
 
             checkNotInterrupted()
             // ② 子清单
@@ -223,47 +224,39 @@ object AppleDownloader {
         }
     }
 
-    /** 从 assets 里挑 256kbps 的 aac-web（28:ctrp256），退而求其次选任意 256 / 第一条。 */
-    fun pickAsset(assets: List<AppleAsset>): AppleAsset? {
+    /**
+     * 按音质偏好从 assets 中挑音频资产：
+     * - [preferLowBitrate] 为 true 时优先 64kbps HE-AAC（32:ctrp64 / .rpsl.），节省蜂窝流量；
+     * - 否则优先 256kbps AAC（28:ctrp256 / .rphq.），再回落任意可用条目。
+     */
+    fun pickAsset(
+        assets: List<AppleAsset>,
+        preferLowBitrate: Boolean = false
+    ): AppleAsset? {
         if (assets.isEmpty()) return null
-        assets.firstOrNull { it.flavor.contains("ctrp256") }?.let { return it }
+        if (preferLowBitrate) {
+            assets.firstOrNull { it.flavor.contains("ctrp64", ignoreCase = true) }?.let { return it }
+            assets.firstOrNull { it.url.contains(".rpsl.", ignoreCase = true) }?.let { return it }
+            assets.firstOrNull { it.flavor.contains("64") }?.let { return it }
+        }
+        assets.firstOrNull { it.flavor.contains("ctrp256", ignoreCase = true) }?.let { return it }
+        assets.firstOrNull { it.url.contains(".rphq.", ignoreCase = true) }?.let { return it }
         assets.firstOrNull { it.flavor.contains("256") }?.let { return it }
         return assets[0]
     }
 
     /**
      * 走 Widevine 取 content key：优先内置 WVD，失败再回落系统 MediaDrm。
-     * License POST 严格检查 HTTP 2xx，遇到 401 自动刷新开发者令牌并重试一次。
+     * License POST 使用统一的 20s 预算 + 3 次重试 + 429 Retry-After 遵守 + 401 刷新策略。
      */
     private fun fetchKey(api: AppleApi, catalogId: String, keyUri: String, licenseServer: String): ByteArray {
         val targetUrl = licenseServer.ifEmpty { com.applemusic.android.drm.DEFAULT_LICENSE_SERVER }
         val post: (String) -> String = { body ->
-            api.ensureReady()
-            var r = Http.request(
-                url = targetUrl,
-                method = "POST",
-                headers = api.licenseHeaders(),
-                body = body.toByteArray(Charsets.UTF_8),
-                connectTimeoutMs = 15000,
-                readTimeoutMs = 30000
+            com.applemusic.android.drm.AppleMusicMediaDrmCallback.postAppleLicenseWithRetry(
+                api = api,
+                targetUrl = targetUrl,
+                jsonBody = body
             )
-            if (r.code == 401) {
-                Logx.w(TAG, "license HTTP 401，刷新 developer token 后重试")
-                api.refreshDeveloperToken(force = true)
-                r = Http.request(
-                    url = targetUrl,
-                    method = "POST",
-                    headers = api.licenseHeaders(),
-                    body = body.toByteArray(Charsets.UTF_8),
-                    connectTimeoutMs = 15000,
-                    readTimeoutMs = 30000
-                )
-            }
-            Logx.i(TAG, "license http=${r.code} len=${r.body.size}")
-            if (r.code !in 200..299) {
-                throw RuntimeException("License 服务器拒绝 (HTTP ${r.code}): ${r.text.take(120)}")
-            }
-            r.text
         }
         val mediaDrm: KeyFetcher = MediaDrmKeyFetcher(post)
         val wvd: KeyFetcher = WvdKeyFetcher(post)

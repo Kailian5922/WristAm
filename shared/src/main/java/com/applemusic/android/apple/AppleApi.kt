@@ -66,6 +66,10 @@ class AppleApi(private val prefs: TokenStore) {
 
     private val devTokenLock = Any()
 
+    /** 当任意接口响应中解析到歌曲的 `inFavorites` / `personalRating` 状态时自动回调（被动收割，零额外请求）。 */
+    @Volatile
+    var onSongFavoritesObserved: ((Map<String, Boolean>) -> Unit)? = null
+
     /** 是否已具备调用条件（统一 >= 50 长度标准）。 */
     fun isAuthorized(): Boolean = userToken.trim().length >= 50
 
@@ -183,13 +187,16 @@ class AppleApi(private val prefs: TokenStore) {
         "User-Agent" to UA
     )
 
-    /** license 请求用的 headers（小写名 + 不带 UA）。 */
+    /** license 请求用的 headers（兼容 Apple Widevine 鉴权头）。 */
     fun licenseHeaders(): Map<String, String> {
         val h = LinkedHashMap<String, String>()
         h["authorization"] = "Bearer $devToken"
         h["origin"] = "https://music.apple.com"
+        h["referer"] = "https://music.apple.com/"
         h["cookie"] = "media-user-token=$userToken"
+        h["x-apple-music-user-token"] = userToken
         h["content-type"] = "application/json"
+        h["accept"] = "application/json"
         return h
     }
 
@@ -214,6 +221,9 @@ class AppleApi(private val prefs: TokenStore) {
                 Logx.w(TAG, "401 自动刷新 developer token 失败: ${e.message}")
             }
         }
+        if (r.code == 401 || r.code == 403) {
+            AuthSessionGuard.reportAuthFailure(this, r.code, path)
+        }
         return r
     }
 
@@ -223,6 +233,20 @@ class AppleApi(private val prefs: TokenStore) {
             throw RuntimeException("HTTP ${r.code} @ $path body=${r.text.take(200)}")
         }
         return r.text
+    }
+
+    /**
+     * 优先携带 `extend=inFavorites` 拉取以顺手收割喜爱态；
+     * 若某区服/端点对 extend 返回 400，则自动回落不带扩展字段的标准路径，零回归风险。
+     */
+    private fun ampGetPreferExtend(pathWithExtend: String, fallbackPath: String): String {
+        val r = ampRequest(pathWithExtend, "GET")
+        if (r.code == 200) return r.text
+        if (r.code == 400 && pathWithExtend != fallbackPath) {
+            Logx.w(TAG, "端点暂不支持 extend=inFavorites，回落标准路径：$fallbackPath")
+            return ampGet(fallbackPath)
+        }
+        throw RuntimeException("HTTP ${r.code} @ $pathWithExtend body=${r.text.take(200)}")
     }
 
     // ─────────────────────────── 账号 ───────────────────────────
@@ -264,16 +288,40 @@ class AppleApi(private val prefs: TokenStore) {
 
     // ─────────────────────────── 资料库 ───────────────────────────
 
-    /** 资料库歌曲（分页）。 */
+    /** 资料库歌曲（分页，顺带请求 `inFavorites` 被动收割喜爱状态）。 */
     fun getLibrarySongs(limit: Int, offset: Int): PageResult<AppleSong> {
-        val path = "/v1/me/library/songs?limit=$limit&offset=$offset" +
-            "&extend=artistUrl&include=albums,artists&l=${langTag()}"
-        return parseSongs(ampGet(path), true)
+        val base = "/v1/me/library/songs?limit=$limit&offset=$offset"
+        val lang = langTag()
+        val raw = ampGetPreferExtend(
+            pathWithExtend = "$base&extend=artistUrl,inFavorites&include=albums,artists&l=$lang",
+            fallbackPath = "$base&extend=artistUrl&include=albums,artists&l=$lang"
+        )
+        return parseSongs(raw, true)
     }
 
-    /** 资料库专辑。 */
+    /**
+     * 轻量级资料库变化指纹（参考 Cider 增量同步）：
+     * 仅拉取按添加时间倒序的前 50 首歌 ID + meta.total，用于判断资料库有无新增/删除，
+     * 未变化时跳过耗时的 200 页全量同步。
+     */
+    fun getLibrarySongsFingerprint(): String {
+        val path = "/v1/me/library/songs?limit=50&offset=0&sort=-dateAdded&l=${langTag()}"
+        val root = JSONObject(ampGet(path))
+        val total = root.optJSONObject("meta")?.optInt("total", -1) ?: -1
+        val data = root.optJSONArray("data") ?: JSONArray()
+        val ids = ArrayList<String>(data.length())
+        for (i in 0 until data.length()) {
+            val id = data.optJSONObject(i)?.optString("id", "").orEmpty()
+            if (id.isNotEmpty()) ids.add(id)
+        }
+        return "$total:${ids.joinToString(",")}"
+    }
+
+    /** 资料库专辑（附带 catalog 关联与按添加时间倒序）。 */
     fun getLibraryAlbums(limit: Int, offset: Int): PageResult<AppleAlbum> {
-        return parseAlbums(ampGet("/v1/me/library/albums?limit=$limit&offset=$offset&l=${langTag()}"), true)
+        val path = "/v1/me/library/albums?limit=$limit&offset=$offset" +
+            "&include=catalog&sort=-dateAdded&l=${langTag()}"
+        return parseAlbums(ampGet(path), true)
     }
 
     /** 资料库歌单。 */
@@ -295,10 +343,11 @@ class AppleApi(private val prefs: TokenStore) {
         return playlists
     }
 
-    /** 歌单内的歌曲（自动歌单会 404，属正常）。 */
+    /** 歌单内的歌曲（自动歌单会 404，属正常；顺带请求 `inFavorites` 被动收割喜爱态）。 */
     fun getPlaylistTracks(playlistId: String, limit: Int, offset: Int): PageResult<AppleSong> {
-        val path = "/v1/me/library/playlists/$playlistId/tracks?limit=$limit&offset=$offset&l=${langTag()}"
-        return parseSongs(ampGet(path), true)
+        val base = "/v1/me/library/playlists/$playlistId/tracks?limit=$limit&offset=$offset&l=${langTag()}"
+        val raw = ampGetPreferExtend("$base&extend=inFavorites", base)
+        return parseSongs(raw, true)
     }
 
     fun favoritePlaylistId(): String = prefs.getString("favorite_playlist_id", "")
@@ -308,8 +357,18 @@ class AppleApi(private val prefs: TokenStore) {
         prefs.putString("favorite_playlist_id", playlistId)
     }
 
-    /** 自动绑定 Favorite Songs 智能歌单（支持多区服语言），并读取其全部曲目目录 ID。 */
+    /**
+     * 读取当前账号的喜爱目录歌曲 ID 集合：
+     * 1) 优先直调官方 `/v1/me/favorites?types=songs`（不猜歌单名，覆盖未入库曲目）；
+     * 2) 仅当直读失败或为空时，才降级到 Favorite Songs 智能歌单名称匹配兜底；
+     * 3) 若两路均发生网络异常则抛出异常，避免覆盖本地已持久化缓存。
+     */
     fun getFavoriteCatalogSongIds(): Set<String> {
+        val direct = getDirectFavoriteSongIds()
+        if (!direct.isNullOrEmpty()) {
+            return direct
+        }
+
         val favoritePlaylistNames = setOf(
             "favorite songs",
             "favourite songs",
@@ -350,7 +409,7 @@ class AppleApi(private val prefs: TokenStore) {
             if (found != null) {
                 targetPlaylistId = found.id
                 setFavoritePlaylistId(found.id)
-                Logx.i(TAG, "已自动绑定 Favorite Songs 歌单：${found.id}")
+                Logx.i(TAG, "已自动绑定 Favorite Songs 兜底歌单：${found.id}")
             }
         }
 
@@ -358,7 +417,7 @@ class AppleApi(private val prefs: TokenStore) {
             try {
                 return getFavoritePlaylistCatalogSongIds(targetPlaylistId)
             } catch (configuredError: Exception) {
-                Logx.w(TAG, "已绑定喜爱歌单不可读取，尝试备用方案：${configuredError.message}")
+                Logx.w(TAG, "已绑定喜爱歌单不可读取，尝试重新发现：${configuredError.message}")
                 val discoveredPlaylist = runCatching { findFavoritePlaylist() }
                     .getOrNull()?.takeIf { it.id != configuredPlaylistId }
                 if (discoveredPlaylist != null) {
@@ -370,18 +429,30 @@ class AppleApi(private val prefs: TokenStore) {
                 }
             }
         }
-        return getDirectFavoriteSongIds()
+
+        if (direct != null) {
+            return direct
+        }
+        throw IllegalStateException("获取喜爱歌曲列表失败")
     }
 
-    /** 分页读取 `/v1/me/favorites?types=songs`（完整分页 + media-user-token + platform=web）。 */
-    private fun getDirectFavoriteSongIds(): Set<String> {
+    /**
+     * 分页读取 `/v1/me/favorites?types=songs`（完整分页 + media-user-token + platform=web）。
+     * 返回 `null` 表示接口不可用或网络失败；返回非空集合（含空集）表示服务端明确响应 200。
+     */
+    private fun getDirectFavoriteSongIds(): Set<String>? {
         return try {
             val ids = LinkedHashSet<String>()
             var nextPath: String? = "/v1/me/favorites?types=songs&limit=100&l=${langTag()}&platform=web"
             var guard = 0
-            while (!nextPath.isNullOrBlank() && guard < 50) {
+            var succeededAny = false
+            while (!nextPath.isNullOrBlank() && guard < 30) {
                 val r = ampRequest(nextPath, "GET", mapOf("media-user-token" to userToken))
-                if (r.code != 200) break
+                if (r.code != 200) {
+                    if (!succeededAny) return null
+                    break
+                }
+                succeededAny = true
                 val json = JSONObject(r.text)
                 val data = json.optJSONArray("data") ?: break
                 for (i in 0 until data.length()) {
@@ -397,11 +468,88 @@ class AppleApi(private val prefs: TokenStore) {
                 }
                 guard++
             }
-            ids
+            if (succeededAny) ids else null
         } catch (e: Exception) {
-            Logx.w(TAG, "getDirectFavoriteSongIds 备用读取失败: ${e.message}")
-            emptySet()
+            Logx.w(TAG, "getDirectFavoriteSongIds 读取失败: ${e.message}")
+            null
         }
+    }
+
+    /**
+     * 批量/单曲精准核验目录歌曲的收藏状态（参考 Cider `q38` + `r38`）：
+     * 1) 优先批量查 `GET /v1/catalog/{sf}/songs?ids=...&extend=inFavorites`（每次最多 50 首）；
+     * 2) 同时兼容 `attributes.inFavorites` 与旧版 `attributes.personalRating == 1`；
+     * 3) 若当前区服缺失部分 ID 且非美区，用 `us` 补查缺失项；
+     * 4) 若单曲查询仍未返回扩展字段，兜底查 `GET /v1/me/ratings/songs/{id}`（value==1 为喜欢，404 为未评分）。
+     */
+    fun getCatalogSongFavoriteStates(catalogSongIds: Collection<String>): Map<String, Boolean> {
+        val cleanIds = catalogSongIds
+            .map { it.removePrefix("apple:").trim() }
+            .filter { it.isNotBlank() && !it.startsWith("i.") && it.matches(Regex("[A-Za-z0-9._-]+")) }
+            .distinct()
+        if (cleanIds.isEmpty() || !isAuthorized()) return emptyMap()
+
+        val result = LinkedHashMap<String, Boolean>()
+        val sf = effectiveStorefront()
+
+        fun queryBatch(ids: List<String>, targetSf: String) {
+            for (chunk in ids.chunked(50)) {
+                try {
+                    val path = "/v1/catalog/$targetSf/songs?ids=${chunk.joinToString(",")}" +
+                        "&extend=inFavorites&l=${langTag(targetSf)}"
+                    val r = ampRequest(path, "GET")
+                    if (r.code != 200) continue
+                    val data = JSONObject(r.text).optJSONArray("data") ?: continue
+                    for (i in 0 until data.length()) {
+                        val item = data.optJSONObject(i) ?: continue
+                        val id = item.optString("id", "").trim()
+                        if (id.isBlank()) continue
+                        val attrs = item.optJSONObject("attributes") ?: continue
+                        val fav = extractInFavorites(attrs)
+                        if (fav != null) {
+                            result[id] = fav
+                        }
+                    }
+                } catch (e: Exception) {
+                    Logx.w(TAG, "getCatalogSongFavoriteStates($targetSf) 失败：${e.message}")
+                }
+            }
+        }
+
+        queryBatch(cleanIds, sf)
+
+        val missingAfterPrimary = cleanIds.filter { it !in result }
+        if (missingAfterPrimary.isNotEmpty() && sf != "us") {
+            queryBatch(missingAfterPrimary, "us")
+        }
+
+        // 单曲精准核验若 extend 未返回（极少数跨区/老账号场景），回落标准 Ratings 接口
+        if (cleanIds.size == 1 && cleanIds.first() !in result) {
+            val singleId = cleanIds.first()
+            try {
+                val enc = URLEncoder.encode(singleId, "UTF-8")
+                val r = ampRequest("/v1/me/ratings/songs/$enc", "GET")
+                when (r.code) {
+                    200 -> {
+                        val value = JSONObject(r.text)
+                            .optJSONArray("data")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("attributes")
+                            ?.optInt("value", 0)
+                            ?: 0
+                        result[singleId] = (value == 1)
+                    }
+                    404 -> result[singleId] = false
+                }
+            } catch (e: Exception) {
+                Logx.w(TAG, "ratings 兜底查询失败 ($singleId)：${e.message}")
+            }
+        }
+
+        if (result.isNotEmpty()) {
+            notifySongFavoritesMap(result)
+        }
+        return result
     }
 
     private fun getFavoritePlaylistCatalogSongIds(playlistId: String): Set<String> {
@@ -442,9 +590,9 @@ class AppleApi(private val prefs: TokenStore) {
      */
     fun getCatalogPlaylistTracks(playlistId: String, limit: Int, offset: Int): PageResult<AppleSong> {
         val sf = if (storefront.isNotEmpty()) storefront else "us"
-        val path =
-            "/v1/catalog/$sf/playlists/$playlistId/tracks?limit=$limit&offset=$offset&l=${langTag()}"
-        return parseSongs(ampGet(path), false).also { page ->
+        val base = "/v1/catalog/$sf/playlists/$playlistId/tracks?limit=$limit&offset=$offset&l=${langTag()}"
+        val raw = ampGetPreferExtend("$base&extend=inFavorites", base)
+        return parseSongs(raw, false).also { page ->
             localizeCatalogSongs(page.items)
         }
     }
@@ -696,9 +844,9 @@ class AppleApi(private val prefs: TokenStore) {
         val effectiveSf = sf.ifBlank { effectiveStorefront() }
         val safeLimit = limit.coerceIn(1, 25)
         val enc = encodeQuery(term)
-        val path = "/v1/catalog/$effectiveSf/search?term=$enc" +
-            "&types=songs,albums,artists&limit=$safeLimit&l=$lang"
-        val root = JSONObject(ampGet(path))
+        val base = "/v1/catalog/$effectiveSf/search?term=$enc" +
+            "&types=songs,albums,artists,playlists,stations&with=topResults&limit=$safeLimit&l=$lang"
+        val root = JSONObject(ampGetPreferExtend("$base&extend=inFavorites", base))
         val results = root.optJSONObject("results") ?: JSONObject()
         val out = AppleSearchResult()
         out.songs = pickSongs(results.optJSONObject("songs") ?: JSONObject(), "data", false)
@@ -706,7 +854,74 @@ class AppleApi(private val prefs: TokenStore) {
             it.catalogStorefront = effectiveSf
         }
         out.artists = pickArtists(results.optJSONObject("artists") ?: JSONObject(), "data")
+        out.playlists = pickPlaylists(results.optJSONObject("playlists") ?: JSONObject(), "data").onEach {
+            it.isLibrary = false
+        }
+        out.stations = pickStations(results.optJSONObject("stations") ?: JSONObject(), "data")
+        out.topResults = parseTopResults(results.optJSONObject("topResults"), effectiveSf)
         return out
+    }
+
+    /**
+     * Apple Music 官方搜索联想词与直达热门结果（参考 Cider `zz.x0`）：
+     * `GET /v1/catalog/{sf}/search/suggestions?kinds=terms,topResults`
+     * 手表端输入 2~3 字即可一键点选联想词或直达歌手/专辑/歌曲，大幅减少小屏打字。
+     */
+    fun getSearchSuggestions(term: String, limit: Int = 5): List<AppleSearchSuggestion> {
+        val clean = term.trim()
+        if (clean.isEmpty()) return emptyList()
+        val sf = effectiveStorefront()
+        val lang = when {
+            ArtistAliasTable.hasJapaneseKana(clean) -> "ja-JP"
+            hasHanCharacters(clean) -> "zh-Hans-CN"
+            else -> langTag(sf)
+        }
+        val safeLimit = limit.coerceIn(1, 10)
+        return try {
+            val enc = encodeQuery(clean)
+            val path = "/v1/catalog/$sf/search/suggestions?term=$enc" +
+                "&kinds=terms,topResults" +
+                "&types=artists,albums,songs,playlists,stations" +
+                "&limit%5Bresults%3Aterms%5D=$safeLimit" +
+                "&limit%5Bresults%3AtopResults%5D=3" +
+                "&l=$lang"
+            val root = JSONObject(ampGet(path))
+            val suggestions = root.optJSONObject("results")?.optJSONArray("suggestions") ?: return emptyList()
+            val out = ArrayList<AppleSearchSuggestion>(suggestions.length())
+            val seenTerms = HashSet<String>()
+            for (i in 0 until suggestions.length()) {
+                val obj = suggestions.optJSONObject(i) ?: continue
+                val kind = obj.optString("kind", "").trim()
+                if (kind.equals("terms", ignoreCase = true)) {
+                    val searchTerm = obj.optString("searchTerm", "").trim()
+                    val displayTerm = ChineseText.toSimplified(
+                        obj.optString("displayTerm", searchTerm).trim()
+                    )
+                    if (searchTerm.isNotBlank() && seenTerms.add(searchTerm.lowercase(Locale.ROOT))) {
+                        out.add(
+                            AppleSearchSuggestion(
+                                kind = "terms",
+                                searchTerm = searchTerm,
+                                displayTerm = displayTerm.ifBlank { searchTerm }
+                            )
+                        )
+                    }
+                } else if (kind.equals("topResults", ignoreCase = true)) {
+                    val content = obj.optJSONObject("content") ?: continue
+                    val top = parseTopResultObject(content, sf) ?: continue
+                    out.add(
+                        AppleSearchSuggestion(
+                            kind = "topResults",
+                            topResult = top
+                        )
+                    )
+                }
+            }
+            out
+        } catch (e: Throwable) {
+            Logx.w(TAG, "getSearchSuggestions failed ($clean): ${e.message}")
+            emptyList()
+        }
     }
 
     /**
@@ -840,12 +1055,33 @@ class AppleApi(private val prefs: TokenStore) {
         val seenAlbum = HashSet<String>()
         val seenAlbumSig = HashSet<String>()
         val seenSong = HashSet<String>()
+        val seenPlaylist = HashSet<String>()
+        val seenStation = HashSet<String>()
+        val seenTopKey = HashSet<String>()
 
         fun addAlbumIfUnique(album: AppleAlbum) {
             if (album.id.isNotBlank() && !seenAlbum.add(album.id)) return
             val sig = "${ArtistAliasTable.normalizeKey(album.name)}|${ArtistAliasTable.normalizeKey(album.artistName)}"
             if (sig.length > 1 && !seenAlbumSig.add(sig)) return
             merged.albums.add(album)
+        }
+
+        fun topResultKey(top: AppleTopResult): String {
+            val id = top.artist?.id ?: top.album?.id ?: top.song?.id ?: top.playlist?.id ?: top.station?.id ?: ""
+            return "${top.kind}:$id"
+        }
+
+        fun ingestExtras(part: AppleSearchResult) {
+            for (p in part.playlists) {
+                if (p.id.isNotBlank() && seenPlaylist.add(p.id)) merged.playlists.add(p)
+            }
+            for (st in part.stations) {
+                if (st.id.isNotBlank() && seenStation.add(st.id)) merged.stations.add(st)
+            }
+            for (top in part.topResults) {
+                val k = topResultKey(top)
+                if (k.length > 2 && seenTopKey.add(k)) merged.topResults.add(top)
+            }
         }
 
         val langs = LinkedHashSet<String>().apply {
@@ -870,6 +1106,7 @@ class AppleApi(private val prefs: TokenStore) {
                 for (a in part.artists) if (a.id.isNotBlank() && seenArtist.add(a.id)) merged.artists.add(a)
                 for (a in part.albums) addAlbumIfUnique(a)
                 for (a in part.songs) if (seenSong.add(a.id)) merged.songs.add(a)
+                ingestExtras(part)
                 if (i == 0 && scriptMatchesPrimary && merged.songs.size >= 10 && merged.artists.isNotEmpty()) break
             } catch (e: Throwable) {
                 if (firstError == null) firstError = e
@@ -889,6 +1126,11 @@ class AppleApi(private val prefs: TokenStore) {
                 }
                 for (cnAlbum in cnPart.albums) {
                     addAlbumIfUnique(cnAlbum)
+                }
+                for (cnPlaylist in cnPart.playlists) {
+                    if (cnPlaylist.id.isNotBlank() && seenPlaylist.add(cnPlaylist.id)) {
+                        merged.playlists.add(cnPlaylist)
+                    }
                 }
                 val isrcs = cnPart.songs.mapNotNull { it.isrc.takeIf(String::isNotBlank) }.distinct()
                 if (isrcs.isNotEmpty()) {
@@ -931,6 +1173,7 @@ class AppleApi(private val prefs: TokenStore) {
                 succeeded++
                 for (a in mapped.artists) if (a.id.isNotBlank() && seenArtist.add(a.id)) merged.artists.add(a)
                 for (a in mapped.albums) addAlbumIfUnique(a)
+                ingestExtras(mapped)
                 val fs = mapped.songs.filter { seenSong.add(it.id) }
                 merged.songs.addAll(0, fs)
             } catch (e: Throwable) {
@@ -944,7 +1187,6 @@ class AppleApi(private val prefs: TokenStore) {
         }
 
         localizeCatalogSongs(merged.songs, "cn", resolveMissingByIsrc = false)
-        merged.playlists = ArrayList()
         return merged
     }
 
@@ -1587,10 +1829,9 @@ class AppleApi(private val prefs: TokenStore) {
     ): PageResult<AppleSong> {
         require(isCatalogArtistId(artistId)) { "无效的目录艺人 ID" }
         val sf = effectiveStorefront()
-        val raw = ampGet(
-            "/v1/catalog/$sf/artists/$artistId/view/top-songs" +
-                "?l=${langTag(sf)}&limit=$limit&offset=$offset"
-        )
+        val base = "/v1/catalog/$sf/artists/$artistId/view/top-songs" +
+            "?l=${langTag(sf)}&limit=$limit&offset=$offset"
+        val raw = ampGetPreferExtend("$base&extend=inFavorites", base)
         return parseSongs(raw, false).also { page ->
             page.items.forEach { it.artistId = artistId }
         }
@@ -1651,71 +1892,150 @@ class AppleApi(private val prefs: TokenStore) {
         Logx.i(TAG, "catalog artist ${if (favorite) "favorited" else "unfavorited"} (${response.code}): $artistId")
     }
 
+    /**
+     * 单请求聚合拉取歌手完整主页（参考 Cider `zz.java` 单请求 `views=` 聚合策略）：
+     * 1 次 HTTP 请求同时获取艺人信息、收藏态 (`inFavorites`)、简介、最新发布、热门歌曲、
+     * 精选专辑、单曲/EP、现场专辑、合辑、艺人精选歌单与相似艺人，大幅降低手表网络延迟与电量开销。
+     */
     fun getCatalogArtistPage(artistId: String, initialTopSongsLimit: Int = 5): AppleArtistPage {
         require(isCatalogArtistId(artistId)) { "无效的目录艺人 ID" }
         val sf = effectiveStorefront()
         val lang = langTag(sf)
-        val artist = getCatalogArtist(artistId)
-            ?: throw IllegalStateException("Apple Music 没有找到此艺人")
-        fun view(viewName: String, limit: Int? = null): JSONObject {
-            val limitQuery = limit?.let { "&limit=$it" }.orEmpty()
-            return JSONObject(
-                ampGet("/v1/catalog/$sf/artists/$artistId/view/$viewName?l=$lang$limitQuery")
-            )
-        }
-        fun optionalView(viewName: String, limit: Int? = null): JSONObject? = try {
-            view(viewName, limit)
-        } catch (error: Exception) {
-            Logx.w(TAG, "艺人 $artistId 的 $viewName 视图不可用：${error.message}")
-            null
+        val safeTopLimit = initialTopSongsLimit.coerceIn(1, 25)
+        val viewsParam = "latest-release,top-songs,full-albums,singles,live-albums,compilation-albums,playlists,similar-artists"
+        val extendParam = "artistBio,bornOrFormed,isGroup,origin,inFavorites"
+
+        fun fetchSingleShot(targetSf: String, targetLang: String): JSONObject {
+            val path = "/v1/catalog/$targetSf/artists/$artistId" +
+                "?views=$viewsParam" +
+                "&extend=$extendParam" +
+                "&limit%5Bartists%3Atop-songs%5D=$safeTopLimit" +
+                "&l=$targetLang"
+            return JSONObject(ampGet(path))
         }
 
-        // 单项子视图偶发 404 时降级为空列表，绝不让整个艺人主页崩溃退回本地曲目
-        val topSongs = try {
-            getCatalogArtistTopSongs(artistId, limit = initialTopSongsLimit, offset = 0)
-        } catch (error: Exception) {
-            Logx.w(TAG, "艺人 $artistId 的 top-songs 不可用：${error.message}")
-            emptyList()
-        }
-        val albums = try {
-            getCatalogArtistAlbums(artistId, limit = 20, offset = 0)
-                .filterNot { it.isSingle }
-        } catch (error: Exception) {
-            Logx.w(TAG, "艺人 $artistId 的 albums 不可用：${error.message}")
-            emptyList()
-        }
-        val singles = optionalView("singles", 20)
-            ?.let { pickAlbums(it, "data", false) }
-            .orEmpty()
-            .onEach { it.catalogStorefront = sf }
-        val latestRelease = (albums + singles).maxByOrNull { it.releaseDate }
-        val videos = optionalView("music-videos", 12)
-            ?.let { pickAlbums(it, "data", false) }
-            .orEmpty()
-            .onEach { it.catalogStorefront = sf }
-        val playlists = optionalView("artist-playlists", 12)
-            ?.let { pickPlaylists(it, "data") }
-            .orEmpty()
-            .ifEmpty {
-                optionalView("playlists", 12)
-                    ?.let { pickPlaylists(it, "data") }
-                    .orEmpty()
+        var usedSf = sf
+        val root: JSONObject = try {
+            fetchSingleShot(sf, lang)
+        } catch (primaryErr: Throwable) {
+            if (sf != "us") {
+                Logx.w(TAG, "单请求拉取艺人 $artistId ($sf) 失败，尝试美区兜底：${primaryErr.message}")
+                usedSf = "us"
+                fetchSingleShot("us", "en-US")
+            } else {
+                throw primaryErr
             }
-        val similarArtists = optionalView("similar-artists", 12)
-            ?.let { pickArtists(it, "data") }
-            .orEmpty()
+        }
 
-        topSongs.forEach { it.artistId = artist.id }
-        albums.forEach { it.artistId = artist.id }
-        singles.forEach { it.artistId = artist.id }
-        videos.forEach { it.artistId = artist.id }
+        val dataArr = root.optJSONArray("data")
+        val artistObj = dataArr?.optJSONObject(0)
+            ?: throw IllegalStateException("Apple Music 没有找到此艺人")
+        val resources = root.optJSONObject("resources")
+        val attrs = artistObj.optJSONObject("attributes") ?: JSONObject()
+
+        val artist = AppleArtist(
+            id = artistObj.optString("id", artistId).ifBlank { artistId },
+            name = ChineseText.toSimplified(attrs.optString("name", "")),
+            artworkUrl = extractArtistArtwork(attrs),
+            bornOrFormed = attrs.optString("bornOrFormed", ""),
+            isGroup = attrs.optBoolean("isGroup", false),
+            genreNames = attrs.optJSONArray("genreNames")?.let { genres ->
+                (0 until genres.length())
+                    .map { idx -> genres.optString(idx, "").trim() }
+                    .filter(String::isNotBlank)
+            }.orEmpty(),
+            editorialDescription = attrs.optString("artistBio", "").trim()
+                .ifBlank {
+                    val notes = attrs.optJSONObject("editorialNotes")
+                    notes?.optString("standard", "")?.trim()
+                        ?.ifBlank { notes.optString("short", "").trim() }
+                        .orEmpty()
+                },
+            inFavorites = attrs.optBoolean("inFavorites", false)
+        )
+
+        val views = artistObj.optJSONObject("views") ?: JSONObject()
+
+        fun hydrateViewWrapper(viewName: String): JSONObject {
+            val viewObj = views.optJSONObject(viewName) ?: return JSONObject()
+            val rawData = viewObj.optJSONArray("data") ?: return viewObj
+            if (resources == null) return viewObj
+            val hydrated = JSONArray()
+            for (i in 0 until rawData.length()) {
+                val entry = rawData.optJSONObject(i) ?: continue
+                if (entry.optJSONObject("attributes") != null) {
+                    hydrated.put(entry)
+                } else {
+                    val type = entry.optString("type", "")
+                    val id = entry.optString("id", "")
+                    val resolved = resources.optJSONObject(type)?.optJSONObject(id)
+                    hydrated.put(resolved ?: entry)
+                }
+            }
+            return JSONObject().put("data", hydrated)
+        }
+
+        val topSongs = pickSongs(hydrateViewWrapper("top-songs"), "data", false)
+            .take(safeTopLimit)
+            .onEach { it.artistId = artist.id }
+            .toMutableList()
+
+        var albums = pickAlbums(hydrateViewWrapper("full-albums"), "data", false)
+            .onEach {
+                it.catalogStorefront = usedSf
+                it.artistId = artist.id
+            }
+        val singles = pickAlbums(hydrateViewWrapper("singles"), "data", false)
+            .onEach {
+                it.catalogStorefront = usedSf
+                it.artistId = artist.id
+            }
+        val liveAlbums = pickAlbums(hydrateViewWrapper("live-albums"), "data", false)
+            .onEach {
+                it.catalogStorefront = usedSf
+                it.artistId = artist.id
+            }
+        val compilationAlbums = pickAlbums(hydrateViewWrapper("compilation-albums"), "data", false)
+            .onEach {
+                it.catalogStorefront = usedSf
+                it.artistId = artist.id
+            }
+
+        // 若少数冷门艺人未返回 full-albums 且无 singles，仅此时补一次常规 albums 兜底
+        if (albums.isEmpty() && singles.isEmpty()) {
+            albums = runCatching {
+                getCatalogArtistAlbums(artist.id, limit = 20, offset = 0)
+                    .filterNot { it.isSingle }
+                    .onEach { it.artistId = artist.id }
+                    .toMutableList()
+            }.getOrDefault(ArrayList())
+        }
+
+        val latestRelease = pickAlbums(hydrateViewWrapper("latest-release"), "data", false)
+            .firstOrNull()
+            ?.also {
+                it.catalogStorefront = usedSf
+                it.artistId = artist.id
+            }
+            ?: (albums + singles).maxByOrNull { it.releaseDate }?.also { it.artistId = artist.id }
+
+        val playlists = pickPlaylists(hydrateViewWrapper("playlists"), "data")
+            .onEach { it.isLibrary = false }
+        val similarArtists = pickArtists(hydrateViewWrapper("similar-artists"), "data")
+
+        if (topSongs.isNotEmpty() && usedSf != "cn") {
+            runCatching { localizeCatalogSongs(topSongs, "cn", resolveMissingByIsrc = false) }
+        }
+
         return AppleArtistPage(
             artist = artist,
             topSongs = topSongs,
-            latestRelease = latestRelease?.also { it.artistId = artist.id },
+            latestRelease = latestRelease,
             albums = albums,
             singles = singles,
-            musicVideos = videos,
+            liveAlbums = liveAlbums,
+            compilationAlbums = compilationAlbums,
+            musicVideos = emptyList(),
             playlists = playlists,
             similarArtists = similarArtists
         )
@@ -1791,8 +2111,9 @@ class AppleApi(private val prefs: TokenStore) {
         for (trySf in tryStorefronts) {
             try {
                 val lang = langTag(trySf)
+                val base = "/v1/catalog/$trySf/albums/$cleanId?include=tracks,artists&l=$lang"
                 val data = JSONObject(
-                    ampGet("/v1/catalog/$trySf/albums/$cleanId?include=tracks,artists&l=$lang")
+                    ampGetPreferExtend("$base&extend=inFavorites", base)
                 ).optJSONArray("data")
                 if (data != null && data.length() > 0) {
                     loadedObj = data.optJSONObject(0)
@@ -2359,7 +2680,16 @@ class AppleApi(private val prefs: TokenStore) {
         fun postOnce(): Http.Response {
             val h = LinkedHashMap(headers(true))
             h["Content-Type"] = "application/json"
-            return Http.request(AppleConst.WEBPLAYBACK, "POST", h, body, 15000, 30000)
+            h["X-Apple-Music-User-Token"] = userToken
+            return Http.request(
+                url = AppleConst.WEBPLAYBACK,
+                method = "POST",
+                headers = h,
+                body = body,
+                connectTimeoutMs = 15000,
+                readTimeoutMs = 30000,
+                retryNonIdempotent = true
+            )
         }
 
         var r = postOnce()
@@ -2367,6 +2697,9 @@ class AppleApi(private val prefs: TokenStore) {
             Logx.w(TAG, "webPlayback HTTP 401，刷新 developer token 并重试")
             refreshDeveloperToken(force = true)
             r = postOnce()
+        }
+        if (r.code == 401 || r.code == 403) {
+            AuthSessionGuard.reportAuthFailure(this, r.code, "webPlayback")
         }
         if (r.code != 200) {
             throw RuntimeException("webPlayback HTTP ${r.code}: ${r.text.take(200)}")
@@ -2379,10 +2712,16 @@ class AppleApi(private val prefs: TokenStore) {
         if (list.length() == 0) {
             val fail = root.optInt("failureType", 0)
             val msg = root.optString("customerMessage", "")
-            val friendly = when (fail) {
-                3077 -> "这首歌已从 Apple Music 下架，无法播放"
-                1010 -> "这首歌没有可用的目录 ID（可能未在你所在区服上架）"
-                0 -> msg.ifEmpty { "该歌曲没有可用的音频资源" }
+            val lower = msg.lowercase(Locale.ROOT)
+            if (fail == 1004 || fail == 3003 || lower.contains("sign in") || lower.contains("session")) {
+                AuthSessionGuard.reportAuthFailure(this, 401, "webPlayback:$fail")
+            }
+            val friendly = when {
+                lower.contains("explicit") || lower.contains("parental") || lower.contains("restriction") ->
+                    "该歌曲受内容分级/少儿模式限制，无法播放"
+                fail == 3077 -> "这首歌已从 Apple Music 下架，无法播放"
+                fail == 1010 -> "这首歌没有可用的目录 ID（可能未在你所在区服上架）"
+                fail == 0 -> msg.ifEmpty { "该歌曲没有可用的音频资源" }
                 else -> msg.ifEmpty { "该歌曲没有可用的音频资源（failureType=$fail）" }
             }
             throw RuntimeException(friendly)
@@ -2436,7 +2775,6 @@ class AppleApi(private val prefs: TokenStore) {
     fun downloadText(url: String): String = String(downloadBytes(url), Charsets.UTF_8)
 
     fun getLicense(challengeB64: String, uri: String, adamId: String): String {
-        ensureReady()
         val body = JSONObject().apply {
             put("challenge", challengeB64)
             put("key-system", "com.widevine.alpha")
@@ -2444,20 +2782,14 @@ class AppleApi(private val prefs: TokenStore) {
             put("adamId", adamId)
             put("isLibrary", false)
             put("user-initiated", true)
-        }.toString().toByteArray(Charsets.UTF_8)
-        var r = Http.request(AppleConst.LICENSE, "POST", licenseHeaders(), body, 15000, 30000)
-        if (r.code == 401) {
-            refreshDeveloperToken(force = true)
-            r = Http.request(AppleConst.LICENSE, "POST", licenseHeaders(), body, 15000, 30000)
-        }
-        Logx.i(TAG, "license http=${r.code} resp=${r.text.take(200)}")
-        val lic = try {
-            JSONObject(r.text).optString("license", "")
-        } catch (_: Throwable) {
-            ""
-        }
-        if (lic.isEmpty()) throw RuntimeException("license 响应异常: ${r.text.take(200)}")
-        return lic
+        }.toString()
+        val text = com.applemusic.android.drm.AppleMusicMediaDrmCallback.postAppleLicenseWithRetry(
+            api = this,
+            targetUrl = AppleConst.LICENSE,
+            jsonBody = body
+        )
+        return com.applemusic.android.drm.AppleMusicMediaDrmCallback.extractLicenseBase64(text)
+            ?: throw RuntimeException("license 响应异常: ${text.take(200)}")
     }
 
     // ─────────────────────────── JSON → 模型 ───────────────────────────
@@ -2552,9 +2884,46 @@ class AppleApi(private val prefs: TokenStore) {
                     if (!isLibrary) s.id = cid
                 }
             }
+            s.inFavorites = extractInFavorites(attrs)
             out.add(s)
         }
+        notifyObservedSongFavorites(out)
         return out
+    }
+
+    /** 兼容 Apple Music `attributes.inFavorites` 与旧版 `attributes.personalRating == 1`。 */
+    private fun extractInFavorites(attrs: JSONObject): Boolean? {
+        if (attrs.has("inFavorites") && !attrs.isNull("inFavorites")) {
+            return attrs.optBoolean("inFavorites")
+        }
+        if (attrs.has("personalRating") && !attrs.isNull("personalRating")) {
+            return attrs.optInt("personalRating", 0) == 1
+        }
+        return null
+    }
+
+    private fun notifyObservedSongFavorites(songs: List<AppleSong>) {
+        if (songs.isEmpty() || onSongFavoritesObserved == null) return
+        val observed = LinkedHashMap<String, Boolean>()
+        for (s in songs) {
+            val fav = s.inFavorites ?: continue
+            val catId = s.catalogId.ifBlank { s.id.takeUnless { it.startsWith("i.") }.orEmpty() }
+            if (catId.isNotBlank()) {
+                observed[catId] = fav
+            }
+        }
+        if (observed.isNotEmpty()) {
+            notifySongFavoritesMap(observed)
+        }
+    }
+
+    private fun notifySongFavoritesMap(observed: Map<String, Boolean>) {
+        if (observed.isEmpty()) return
+        try {
+            onSongFavoritesObserved?.invoke(observed)
+        } catch (e: Throwable) {
+            Logx.w(TAG, "onSongFavoritesObserved 回调异常：${e.message}")
+        }
     }
 
     private fun pickAlbums(root: JSONObject, key: String, isLibrary: Boolean): MutableList<AppleAlbum> {
@@ -2567,7 +2936,8 @@ class AppleApi(private val prefs: TokenStore) {
             a.id = it.optString("id", "")
             a.name = ChineseText.toSimplified(attrs.optString("name", ""))
             a.artistName = ChineseText.toSimplified(attrs.optString("artistName", ""))
-            val relArtistId = it.optJSONObject("relationships")
+            val rels = it.optJSONObject("relationships")
+            val relArtistId = rels
                 ?.optJSONObject("artists")
                 ?.optJSONArray("data")
                 ?.optJSONObject(0)
@@ -2576,6 +2946,14 @@ class AppleApi(private val prefs: TokenStore) {
             if (isCatalogArtistId(relArtistId)) {
                 a.artistId = relArtistId
             }
+            a.catalogId = attrs.optJSONObject("playParams")?.optString("catalogId", "").orEmpty()
+                .ifBlank {
+                    rels?.optJSONObject("catalog")
+                        ?.optJSONArray("data")
+                        ?.optJSONObject(0)
+                        ?.optString("id", "")
+                        .orEmpty()
+                }
             a.isLibrary = isLibrary
             a.trackCount = attrs.optInt("trackCount", 0)
             a.isSingle = attrs.optBoolean("isSingle", false)
@@ -2597,7 +2975,9 @@ class AppleApi(private val prefs: TokenStore) {
             val p = ApplePlaylist()
             p.id = it.optString("id", "")
             p.name = ChineseText.toSimplified(attrs.optString("name", ""))
-            p.description = attrs.optJSONObject("description")?.optString("standard", "") ?: ""
+            p.description = attrs.optJSONObject("description")?.optString("short", "").orEmpty()
+                .ifBlank { attrs.optJSONObject("description")?.optString("standard", "").orEmpty() }
+                .ifBlank { attrs.optString("curatorName", "") }
             p.trackCount = attrs.optInt("trackCount", 0)
             p.artworkUrl = bigArtwork(attrs.optJSONObject("artwork")?.optString("url", "") ?: "")
             out.add(p)
@@ -2623,6 +3003,74 @@ class AppleApi(private val prefs: TokenStore) {
             out.add(a)
         }
         return out
+    }
+
+    private fun pickStations(root: JSONObject, key: String): MutableList<AppleStation> {
+        val out = ArrayList<AppleStation>()
+        val data = root.optJSONArray(key) ?: return out
+        for (i in 0 until data.length()) {
+            val it = data.optJSONObject(i) ?: continue
+            val id = it.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val attrs = it.optJSONObject("attributes") ?: JSONObject()
+            val name = ChineseText.toSimplified(attrs.optString("name", "").trim())
+            if (name.isEmpty()) continue
+            val subtitle = ChineseText.toSimplified(
+                attrs.optJSONObject("editorialNotes")?.optString("short", "").orEmpty()
+                    .ifBlank { attrs.optString("stationProviderName", "") }
+                    .trim()
+            )
+            out.add(
+                AppleStation(
+                    id = id,
+                    name = name,
+                    artworkUrl = bigArtwork(attrs.optJSONObject("artwork")?.optString("url", "").orEmpty()),
+                    subtitle = subtitle,
+                    isLive = attrs.optBoolean("isLive", false)
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseTopResults(topObj: JSONObject?, storefront: String): MutableList<AppleTopResult> {
+        val out = ArrayList<AppleTopResult>()
+        val data = topObj?.optJSONArray("data") ?: return out
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            parseTopResultObject(item, storefront)?.let(out::add)
+        }
+        return out
+    }
+
+    private fun parseTopResultObject(obj: JSONObject, storefront: String): AppleTopResult? {
+        val type = obj.optString("type", "").lowercase(Locale.ROOT)
+        val wrap = JSONObject().put("data", JSONArray().put(obj))
+        return when (type) {
+            "artists" -> {
+                val a = pickArtists(wrap, "data").firstOrNull { it.id.isNotBlank() && it.name.isNotBlank() } ?: return null
+                AppleTopResult(kind = "artists", artist = a)
+            }
+            "albums" -> {
+                val a = pickAlbums(wrap, "data", false).firstOrNull { it.id.isNotBlank() && it.name.isNotBlank() } ?: return null
+                a.catalogStorefront = storefront
+                AppleTopResult(kind = "albums", album = a)
+            }
+            "songs" -> {
+                val s = pickSongs(wrap, "data", false).firstOrNull { it.id.isNotBlank() && it.name.isNotBlank() } ?: return null
+                AppleTopResult(kind = "songs", song = s)
+            }
+            "playlists" -> {
+                val p = pickPlaylists(wrap, "data").firstOrNull { it.id.isNotBlank() && it.name.isNotBlank() } ?: return null
+                p.isLibrary = false
+                AppleTopResult(kind = "playlists", playlist = p)
+            }
+            "stations" -> {
+                val st = pickStations(wrap, "data").firstOrNull { it.id.isNotBlank() && it.name.isNotBlank() } ?: return null
+                AppleTopResult(kind = "stations", station = st)
+            }
+            else -> null
+        }
     }
 
     private fun extractArtistArtwork(attrs: JSONObject): String {
@@ -2944,6 +3392,75 @@ class AppleApi(private val prefs: TokenStore) {
         return url.replace("{w}", "600")
             .replace("{h}", "800")
             .replace("{f}", "jpg")
+    }
+
+    /**
+     * 获取某首目录歌曲（或专辑/艺人）对应的 Apple Music 个性化电台 ID（供 Autoplay 续播与「以此歌开电台」使用）。
+     * 端点：`/v1/catalog/{storefront}/{type}/{id}/station`
+     */
+    fun getItemStation(type: String, id: String): String? {
+        val cleanId = id.trim()
+        if (cleanId.isBlank() || cleanId.startsWith("i.")) return null
+        val sf = effectiveStorefront()
+        return try {
+            val raw = ampGet("/v1/catalog/$sf/$type/$cleanId/station?l=${langTag(sf)}")
+            val data = JSONObject(raw).optJSONArray("data") ?: return null
+            data.optJSONObject(0)?.optString("id", "")?.takeIf(String::isNotBlank)
+        } catch (e: Throwable) {
+            Logx.w(TAG, "getItemStation($type/$cleanId) 失败: ${e.message}")
+            null
+        }
+    }
+
+    /** 最近播放的容器（专辑、歌单、电台）：`/v1/me/recent/played`。 */
+    fun getRecentlyPlayed(limit: Int = 20): List<ShelfItem> {
+        val safe = limit.coerceIn(1, 30)
+        val raw = ampGet("/v1/me/recent/played?limit=$safe&include=catalog&l=${langTag()}")
+        val root = JSONObject(raw)
+        return parseItems(root.optJSONArray("data"), root.optJSONObject("resources") ?: JSONObject())
+    }
+
+    /** 最近播放的单曲：`/v1/me/recent/played/tracks`。 */
+    fun getRecentlyPlayedTracks(limit: Int = 20): List<AppleSong> {
+        val safe = limit.coerceIn(1, 30)
+        val base = "/v1/me/recent/played/tracks?limit=$safe&l=${langTag()}"
+        val raw = ampGetPreferExtend("$base&extend=inFavorites", base)
+        val songs = parseSongs(raw, false).items
+        runCatching { localizeCatalogSongs(songs, "cn", resolveMissingByIsrc = false) }
+        return songs
+    }
+
+    /** 最近添加到资料库的专辑/歌单：`/v1/me/library/recently-added`。 */
+    fun getRecentlyAdded(limit: Int = 20, offset: Int = 0): List<ShelfItem> {
+        val safe = limit.coerceIn(1, 25)
+        val raw = ampGet("/v1/me/library/recently-added?limit=$safe&offset=$offset&include=catalog&l=${langTag()}")
+        val root = JSONObject(raw)
+        return parseItems(root.optJSONArray("data"), root.optJSONObject("resources") ?: JSONObject())
+    }
+
+    /** 资料库置顶项（Apple Music Pins）：`/v1/me/library/pins`。 */
+    fun getLibraryPins(): List<ShelfItem> {
+        return try {
+            val raw = ampGet("/v1/me/library/pins?include=catalog&l=${langTag()}")
+            val root = JSONObject(raw)
+            parseItems(root.optJSONArray("data"), root.optJSONObject("resources") ?: JSONObject())
+        } catch (e: Throwable) {
+            Logx.w(TAG, "getLibraryPins 不可用: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /** 最近收听过的电台：`/v1/me/recent/radio-stations`。 */
+    fun getRecentRadioStations(limit: Int = 15): List<ShelfItem> {
+        return try {
+            val safe = limit.coerceIn(1, 25)
+            val raw = ampGet("/v1/me/recent/radio-stations?limit=$safe&omit%5Bresource%5D=autos&l=${langTag()}")
+            val root = JSONObject(raw)
+            parseItems(root.optJSONArray("data"), root.optJSONObject("resources") ?: JSONObject())
+        } catch (e: Throwable) {
+            Logx.w(TAG, "getRecentRadioStations 失败: ${e.message}")
+            emptyList()
+        }
     }
 
     /**

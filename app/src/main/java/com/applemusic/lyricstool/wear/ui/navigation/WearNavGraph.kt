@@ -25,6 +25,7 @@ import androidx.wear.compose.navigation.currentBackStackEntryAsState
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.applemusic.lyricstool.wear.data.ArtistNameParser
 import com.applemusic.lyricstool.wear.di.WearAppContainer
+import com.applemusic.lyricstool.wear.ui.components.WearConfirmDialog
 import com.applemusic.lyricstool.wear.ui.components.WearStatusToastOverlay
 import com.applemusic.lyricstool.wear.ui.screens.AlbumDetailScreen
 import com.applemusic.lyricstool.wear.ui.screens.ArtistDetailScreen
@@ -32,6 +33,7 @@ import com.applemusic.lyricstool.wear.ui.screens.ArtistPickerScreen
 import com.applemusic.lyricstool.wear.ui.screens.AuthSetupScreen
 import com.applemusic.lyricstool.wear.ui.screens.BrowseMenuScreen
 import com.applemusic.lyricstool.wear.ui.screens.DownloadsScreen
+import com.applemusic.lyricstool.wear.ui.screens.LibraryAlbumsScreen
 import com.applemusic.lyricstool.wear.ui.screens.LibrarySongsScreen
 import com.applemusic.lyricstool.wear.ui.screens.LyricsScreen
 import com.applemusic.lyricstool.wear.ui.screens.PlayerScreen
@@ -39,7 +41,9 @@ import com.applemusic.lyricstool.wear.ui.screens.PlaylistDetailScreen
 import com.applemusic.lyricstool.wear.ui.screens.PlaylistsScreen
 import com.applemusic.lyricstool.wear.ui.screens.QueueScreen
 import com.applemusic.lyricstool.wear.ui.screens.RadioStationsScreen
+import com.applemusic.lyricstool.wear.ui.screens.RecentScreen
 import com.applemusic.lyricstool.wear.ui.screens.SearchScreen
+import com.applemusic.lyricstool.wear.ui.screens.SettingsScreen
 import com.applemusic.lyricstool.wear.ui.screens.SleepTimerScreen
 import com.applemusic.lyricstool.wear.ui.theme.HorologistArtworkBackground
 import com.applemusic.lyricstool.wear.ui.theme.HorologistColors
@@ -52,12 +56,15 @@ import com.applemusic.lyricstool.wear.viewmodel.ArtistViewModelFactory
 import com.applemusic.lyricstool.wear.viewmodel.AuthViewModel
 import com.applemusic.lyricstool.wear.viewmodel.BrowseViewModel
 import com.applemusic.lyricstool.wear.viewmodel.DownloadsViewModel
+import com.applemusic.lyricstool.wear.viewmodel.LibraryAlbumsViewModel
 import com.applemusic.lyricstool.wear.viewmodel.LyricsViewModel
 import com.applemusic.lyricstool.wear.viewmodel.PlayerViewModel
 import com.applemusic.lyricstool.wear.viewmodel.PlaylistDetailViewModel
 import com.applemusic.lyricstool.wear.viewmodel.PlaylistDetailViewModelFactory
 import com.applemusic.lyricstool.wear.viewmodel.RadioViewModel
+import com.applemusic.lyricstool.wear.viewmodel.RecentViewModel
 import com.applemusic.lyricstool.wear.viewmodel.SearchViewModel
+import com.applemusic.lyricstool.wear.viewmodel.SettingsViewModel
 import com.applemusic.lyricstool.wear.viewmodel.WearViewModelFactory
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -69,6 +76,7 @@ fun WearAppRoot(
     val factory = remember(container) { WearViewModelFactory(container) }
     val appViewModel: AppViewModel = viewModel(factory = factory)
     val authState by appViewModel.authState.collectAsStateWithLifecycle()
+    val sessionExpired by appViewModel.sessionExpired.collectAsStateWithLifecycle()
 
     if (!authState.signedIn) {
         val authViewModel: AuthViewModel = viewModel(factory = factory)
@@ -167,12 +175,15 @@ fun WearAppRoot(
                                     )
                                     2 -> BrowseMenuScreen(
                                         viewModel = browseViewModel,
+                                        onOpenRecent = { navController.navigate(WearRoutes.RECENT) },
                                         onOpenRadio = { navController.navigate(WearRoutes.RADIO) },
                                         onOpenQueue = { navController.navigate(WearRoutes.QUEUE) },
                                         onOpenLibrarySongs = { navController.navigate(WearRoutes.LIBRARY_SONGS) },
+                                        onOpenLibraryAlbums = { navController.navigate(WearRoutes.LIBRARY_ALBUMS) },
                                         onOpenPlaylists = { navController.navigate(WearRoutes.PLAYLISTS) },
                                         onOpenSearch = { navController.navigate(WearRoutes.SEARCH) },
                                         onOpenDownloads = { navController.navigate(WearRoutes.DOWNLOADS) },
+                                        onOpenSettings = { navController.navigate(WearRoutes.SETTINGS) },
                                         onClearCache = appViewModel::clearTemporaryCache,
                                         onSignOut = appViewModel::signOut,
                                         onToast = appViewModel::showToast
@@ -186,7 +197,8 @@ fun WearAppRoot(
                         WearDestinationContainer(artworkUrlFlow = appViewModel.currentArtworkUrl) {
                             QueueScreen(
                                 playerViewModel = playerViewModel,
-                                onClose = { navController.popBackStack() }
+                                onClose = { navController.popBackStack() },
+                                onToast = appViewModel::showToast
                             )
                         }
                     }
@@ -197,6 +209,37 @@ fun WearAppRoot(
                             onClose = { navController.popBackStack() },
                             onToast = appViewModel::showToast
                         )
+                    }
+
+                    composable(WearRoutes.RECENT) { entry ->
+                        val recentVm: RecentViewModel = viewModel(
+                            viewModelStoreOwner = entry,
+                            factory = factory
+                        )
+                        WearDestinationContainer(artworkUrlFlow = appViewModel.currentArtworkUrl) {
+                            RecentScreen(
+                                viewModel = recentVm,
+                                onBack = { navController.popBackStack() },
+                                onPlayed = returnToPlayer,
+                                onOpenAlbum = { item ->
+                                    val targetId = item.relatedCatalogId.ifBlank { item.id }
+                                    navController.navigate(
+                                        WearRoutes.albumDetail(
+                                            albumId = targetId,
+                                            name = item.title,
+                                            artist = item.subtitle.ifBlank { item.creator },
+                                            artwork = item.artwork,
+                                            storefront = item.catalogStorefront,
+                                            isLibrary = item.isLibraryAlbum && item.relatedCatalogId.isBlank()
+                                        )
+                                    )
+                                },
+                                onOpenPlaylist = { playlistId ->
+                                    navController.navigate(WearRoutes.playlistDetail(playlistId))
+                                },
+                                onToast = appViewModel::showToast
+                            )
+                        }
                     }
 
                     composable(WearRoutes.RADIO) {
@@ -224,6 +267,47 @@ fun WearAppRoot(
                                     container.playbackRepository.playSongRows(rows, idx)
                                     returnToPlayer()
                                 }
+                            )
+                        }
+                    }
+
+                    composable(WearRoutes.LIBRARY_ALBUMS) { entry ->
+                        val libAlbumsVm: LibraryAlbumsViewModel = viewModel(
+                            viewModelStoreOwner = entry,
+                            factory = factory
+                        )
+                        WearDestinationContainer(artworkUrlFlow = appViewModel.currentArtworkUrl) {
+                            LibraryAlbumsScreen(
+                                viewModel = libAlbumsVm,
+                                onBack = { navController.popBackStack() },
+                                onOpenAlbum = { album ->
+                                    val resolvedId = album.catalogId.ifBlank { album.id }
+                                    navController.navigate(
+                                        WearRoutes.albumDetail(
+                                            albumId = resolvedId,
+                                            name = album.name,
+                                            artist = album.artistName,
+                                            artwork = album.artworkUrl,
+                                            storefront = album.catalogStorefront,
+                                            year = album.year,
+                                            isLibrary = album.isLibrary && album.catalogId.isBlank()
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    composable(WearRoutes.SETTINGS) { entry ->
+                        val settingsVm: SettingsViewModel = viewModel(
+                            viewModelStoreOwner = entry,
+                            factory = factory
+                        )
+                        WearDestinationContainer(artworkUrlFlow = appViewModel.currentArtworkUrl) {
+                            SettingsScreen(
+                                viewModel = settingsVm,
+                                onBack = { navController.popBackStack() },
+                                onToast = appViewModel::showToast
                             )
                         }
                     }
@@ -287,7 +371,11 @@ fun WearAppRoot(
                                             isLibrary = album.isLibrary
                                         )
                                     )
-                                }
+                                },
+                                onOpenPlaylist = { playlistId ->
+                                    navController.navigate(WearRoutes.playlistDetail(playlistId))
+                                },
+                                onToast = appViewModel::showToast
                             )
                         }
                     }
@@ -409,6 +497,9 @@ fun WearAppRoot(
                                         )
                                     )
                                 },
+                                onOpenPlaylist = { playlistId ->
+                                    navController.navigate(WearRoutes.playlistDetail(playlistId))
+                                },
                                 onOpenSimilarArtist = { simName, simId ->
                                     navController.navigate(WearRoutes.artistDetail(simName, simId))
                                 },
@@ -515,6 +606,19 @@ fun WearAppRoot(
                 }
 
                 WearStatusToastOverlay(toastEvents = appViewModel.toastEvents)
+
+                if (sessionExpired) {
+                    WearConfirmDialog(
+                        title = "登录已过期",
+                        message = "Apple Music 登录凭据已失效，请退出并在手机端重新同步登录。",
+                        isDestructive = true,
+                        onConfirm = {
+                            appViewModel.dismissSessionExpired()
+                            appViewModel.signOut()
+                        },
+                        onDismiss = appViewModel::dismissSessionExpired
+                    )
+                }
             }
         }
     }

@@ -32,7 +32,8 @@ class AuthRepository(
     private val appScope: CoroutineScope,
     private val tokenStore: EncryptedTokenStore,
     private val lyricsClient: AppleLyricsClient,
-    private val favoritesRepository: FavoritesRepository
+    private val favoritesRepository: FavoritesRepository,
+    private val onLogoutCleanup: () -> Unit = {}
 ) {
     private val _state = MutableStateFlow(buildState())
     val state: StateFlow<AuthState> = _state.asStateFlow()
@@ -44,6 +45,7 @@ class AuthRepository(
                 if (snapshot.isSignedIn && MusicRepository.isInitialized()) {
                     try {
                         MusicRepository.api.persist(snapshot.token)
+                        com.applemusic.android.apple.AuthSessionGuard.resetOnLogin()
                     } catch (e: Exception) {
                         Logx.w(TAG, "同步令牌到 MusicRepository 失败：${e.message}")
                     }
@@ -80,6 +82,7 @@ class AuthRepository(
         if (token.length >= EncryptedTokenStore.MIN_TOKEN_LENGTH && MusicRepository.isInitialized()) {
             try {
                 MusicRepository.api.persist(token)
+                com.applemusic.android.apple.AuthSessionGuard.resetOnLogin()
             } catch (e: Exception) {
                 Logx.w(TAG, "外部令牌写入 AppleApi 失败：${e.message}")
             }
@@ -95,6 +98,7 @@ class AuthRepository(
             if (MusicRepository.isInitialized()) {
                 MusicRepository.api.persist(clean)
             }
+            com.applemusic.android.apple.AuthSessionGuard.resetOnLogin()
             refreshStorefrontInBackground()
             _state.value = buildState()
         }
@@ -110,6 +114,7 @@ class AuthRepository(
             if (MusicRepository.isInitialized()) {
                 MusicRepository.api.persist(token)
             }
+            com.applemusic.android.apple.AuthSessionGuard.resetOnLogin()
             refreshStorefrontInBackground()
             _state.value = buildState()
         }
@@ -144,6 +149,10 @@ class AuthRepository(
         } catch (_: Throwable) {
         }
         favoritesRepository.clearForLogout()
+        try {
+            onLogoutCleanup()
+        } catch (_: Throwable) {
+        }
         if (MusicRepository.isInitialized()) {
             try {
                 MusicRepository.clearForLogout()

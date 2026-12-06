@@ -3,6 +3,7 @@
 # Keep Android manifest components & reflective entrypoints
 -keep class com.applemusic.lyricstool.wear.WristAmApplication { *; }
 -keep class com.applemusic.lyricstool.wear.WearLyricsActivity { *; }
+-keep class com.applemusic.lyricstool.wear.PlayFromSearchActivity { *; }
 -keep class com.applemusic.lyricstool.wear.WearTokenListenerService { *; }
 -keep class com.applemusic.lyricstool.wear.WearMusicService { *; }
 

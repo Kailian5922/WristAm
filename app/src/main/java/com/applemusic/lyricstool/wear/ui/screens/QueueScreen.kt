@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,16 +32,20 @@ import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.applemusic.android.apple.MusicRepository
+import com.applemusic.android.player.PlaybackEngine
+import com.applemusic.lyricstool.wear.ui.components.HorologistIcons
 import com.applemusic.lyricstool.wear.viewmodel.PlayerViewModel
 
 @Composable
 fun QueueScreen(
     playerViewModel: PlayerViewModel,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onToast: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val state by playerViewModel.uiState.collectAsStateWithLifecycle()
     val queueUris = state.queueUris
@@ -48,7 +56,7 @@ fun QueueScreen(
     LaunchedEffect(Unit) {
         if (currentIndex > 1 && currentIndex < queueUris.size) {
             try {
-                listState.scrollToItem(currentIndex)
+                listState.scrollToItem(currentIndex + 1)
             } catch (_: Exception) {
             }
         }
@@ -66,7 +74,7 @@ fun QueueScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 8.dp),
+                        .padding(top = 4.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -87,13 +95,87 @@ fun QueueScreen(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
                         )
+                        val meta = buildString {
+                            append("共 ${queueUris.size} 首")
+                            if (state.streamBitrateLabel.isNotBlank()) {
+                                append(" · ")
+                                append(state.streamBitrateLabel)
+                            }
+                        }
                         Text(
-                            text = "共 ${queueUris.size} 首",
+                            text = meta,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Spacer(modifier = Modifier.size(36.dp))
+                }
+            }
+
+            // 播放模式快捷控制行：随机 / 循环 / 自动续播(∞) / 以此歌开电台
+            item(key = "queue_mode_controls") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    QueueModeToggleButton(
+                        active = state.shuffleEnabled,
+                        onClick = { playerViewModel.toggleShuffle(onToast) }
+                    ) {
+                        Icon(
+                            imageVector = HorologistIcons.Shuffle,
+                            contentDescription = "随机播放",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    QueueModeToggleButton(
+                        active = state.repeatMode != PlaybackEngine.RepeatMode.OFF,
+                        onClick = { playerViewModel.cycleRepeatMode(onToast) }
+                    ) {
+                        Icon(
+                            imageVector = if (state.repeatMode == PlaybackEngine.RepeatMode.ONE) {
+                                Icons.Default.RepeatOne
+                            } else {
+                                Icons.Default.Repeat
+                            },
+                            contentDescription = "循环模式：${state.repeatMode.label}",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    QueueModeToggleButton(
+                        active = state.autoplayEnabled,
+                        onClick = { playerViewModel.toggleAutoplay(onToast) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AllInclusive,
+                            contentDescription = "尾端自动续播",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    QueueModeToggleButton(
+                        active = false,
+                        enabled = state.currentSong != null,
+                        onClick = {
+                            playerViewModel.startRadioFromCurrent(
+                                onStarted = onClose,
+                                onToast = onToast
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = HorologistIcons.Radio,
+                            contentDescription = "以此歌开电台",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -126,70 +208,120 @@ fun QueueScreen(
                         ?: ""
                     val isCurrent = index == currentIndex
 
-                    FilledTonalButton(
-                        onClick = {
-                            playerViewModel.playAt(index)
-                            onClose()
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (isCurrent) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            contentColor = if (isCurrent) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        ),
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp)
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isCurrent) "▶" else "%02d".format(index + 1),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isCurrent) {
-                                    MaterialTheme.colorScheme.primary
+                        FilledTonalButton(
+                            onClick = {
+                                playerViewModel.playAt(index)
+                                onClose()
+                            },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    MaterialTheme.colorScheme.surfaceContainer
                                 },
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.width(26.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
+                                contentColor = if (isCurrent) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = if (isCurrent) "▶" else "%02d".format(index + 1),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isCurrent) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    modifier = Modifier.width(24.dp)
                                 )
-                                if (artist.isNotBlank()) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = artist,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isCurrent) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                                        text = title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (artist.isNotBlank()) {
+                                        Text(
+                                            text = artist,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isCurrent) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
+                            }
+                        }
+                        if (!isCurrent) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            FilledTonalIconButton(
+                                onClick = { playerViewModel.removeFromQueue(index) },
+                                modifier = Modifier.size(30.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "从队列移除",
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QueueModeToggleButton(
+    active: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit
+) {
+    FilledTonalIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(36.dp),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = if (active) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+            contentColor = if (active) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+        )
+    ) {
+        icon()
     }
 }

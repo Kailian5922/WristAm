@@ -2,14 +2,19 @@ package com.applemusic.lyricstool.wear.data
 
 import android.util.LruCache
 import com.applemusic.android.apple.AppleAlbum
+import com.applemusic.android.apple.AppleArtist
 import com.applemusic.android.apple.AppleArtistPage
 import com.applemusic.android.apple.AppleLibrarySync
+import com.applemusic.android.apple.ApplePlaylist
 import com.applemusic.android.apple.AppleSong
 import com.applemusic.android.apple.ArtistAliasTable
 import com.applemusic.android.apple.MusicRepository
+import com.applemusic.android.apple.PageCache
 import com.applemusic.android.apple.PageResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * 智能多艺人拆分工具：
@@ -100,11 +105,38 @@ data class ArtistLoadResult(
 class ArtistRepository {
     private val pageCache = LruCache<String, AppleArtistPage>(8)
 
+    fun clearCache() {
+        synchronized(pageCache) { pageCache.evictAll() }
+    }
+
+    /** 同步读取内存或磁盘 SWR 缓存（返回页面与是否处于新鲜 TTL 内）。 */
+    fun getCachedPage(artistId: String): Pair<AppleArtistPage, Boolean>? {
+        val cleanId = artistId.trim()
+        if (cleanId.isEmpty()) return null
+        val diskEntry = PageCache.get(cacheKey(cleanId))
+        val mem = synchronized(pageCache) { pageCache.get(cleanId) }
+        if (mem != null) {
+            registerPlaylists(mem)
+            val fresh = diskEntry?.isFresh(FRESH_TTL_MS) ?: true
+            return mem to fresh
+        }
+        if (diskEntry != null) {
+            val decoded = runCatching { decodeArtistPage(diskEntry.json) }.getOrNull()
+            if (decoded != null) {
+                synchronized(pageCache) { pageCache.put(cleanId, decoded) }
+                registerPlaylists(decoded)
+                return decoded to diskEntry.isFresh(FRESH_TTL_MS)
+            }
+        }
+        return null
+    }
+
     suspend fun loadArtist(
         artistName: String,
         preferredArtistId: String = "",
         sourceSongId: String = "",
-        sourceCatalogId: String = ""
+        sourceCatalogId: String = "",
+        forceRefresh: Boolean = false
     ): ArtistLoadResult = withContext(Dispatchers.IO) {
         val localSongs = MusicRepository.songsOfArtist(artistName)
         val api = MusicRepository.api
@@ -229,34 +261,42 @@ class ArtistRepository {
             )
         }
 
-        val cached = synchronized(pageCache) { pageCache.get(resolvedId) }
-        if (cached != null) {
+        val cachedPair = getCachedPage(resolvedId)
+        if (!forceRefresh && cachedPair != null && cachedPair.second) {
             return@withContext ArtistLoadResult(
                 resolvedArtistId = resolvedId,
-                page = cached,
+                page = cachedPair.first,
                 localSongs = localSongs
             )
         }
 
         return@withContext try {
-            // 直接要求 5 首初始热门单曲，消除旧版重复请求 top-songs 的额外延迟
+            // 单请求 views= 聚合拉取，1 次往返拿齐艺人页全量板块
             val page = api.getCatalogArtistPage(resolvedId, initialTopSongsLimit = 5)
-            synchronized(pageCache) { pageCache.put(resolvedId, page) }
+            saveCachedPage(resolvedId, page)
             ArtistLoadResult(
                 resolvedArtistId = resolvedId,
                 page = page,
                 localSongs = localSongs
             )
         } catch (e: Exception) {
+            // 离线或网络超时优先回落旧磁盘缓存，保证常听歌手随时可看
+            if (cachedPair != null) {
+                return@withContext ArtistLoadResult(
+                    resolvedArtistId = resolvedId,
+                    page = cachedPair.first,
+                    localSongs = localSongs
+                )
+            }
             // 若来源于歌曲/本地关系的 ID 失效，兜底用动态搜索重新解析一次目录艺人 ID
             if (!resolvedFromSearch) {
                 val fallbackId = runCatching { resolveViaDynamicSearch() }.getOrDefault("")
                 if (api.isCatalogArtistId(fallbackId) && fallbackId != resolvedId) {
-                    val fallbackCached = synchronized(pageCache) { pageCache.get(fallbackId) }
-                    if (fallbackCached != null) {
+                    val fallbackCached = getCachedPage(fallbackId)
+                    if (fallbackCached != null && fallbackCached.second) {
                         return@withContext ArtistLoadResult(
                             resolvedArtistId = fallbackId,
-                            page = fallbackCached,
+                            page = fallbackCached.first,
                             localSongs = localSongs
                         )
                     }
@@ -264,10 +304,17 @@ class ArtistRepository {
                         api.getCatalogArtistPage(fallbackId, initialTopSongsLimit = 5)
                     }.getOrNull()
                     if (retryPage != null) {
-                        synchronized(pageCache) { pageCache.put(fallbackId, retryPage) }
+                        saveCachedPage(fallbackId, retryPage)
                         return@withContext ArtistLoadResult(
                             resolvedArtistId = fallbackId,
                             page = retryPage,
+                            localSongs = localSongs
+                        )
+                    }
+                    if (fallbackCached != null) {
+                        return@withContext ArtistLoadResult(
+                            resolvedArtistId = fallbackId,
+                            page = fallbackCached.first,
                             localSongs = localSongs
                         )
                     }
@@ -285,6 +332,19 @@ class ArtistRepository {
             )
         }
     }
+
+    suspend fun toggleFavoriteArtist(artistId: String, favorite: Boolean): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                MusicRepository.api.setCatalogArtistFavorite(artistId, favorite)
+                val cached = getCachedPage(artistId)?.first
+                if (cached != null) {
+                    val updated = cached.copy(artist = cached.artist.copy(inFavorites = favorite))
+                    saveCachedPage(artistId, updated)
+                }
+                favorite
+            }
+        }
 
     suspend fun loadMoreTopSongs(
         artistId: String,
@@ -307,4 +367,173 @@ class ArtistRepository {
                 MusicRepository.api.getCatalogAlbumTracks(album.id, sf)
             }
         }
+
+    private fun saveCachedPage(artistId: String, page: AppleArtistPage) {
+        synchronized(pageCache) { pageCache.put(artistId, page) }
+        registerPlaylists(page)
+        runCatching { PageCache.put(cacheKey(artistId), encodeArtistPage(page)) }
+    }
+
+    private fun registerPlaylists(page: AppleArtistPage) {
+        if (page.playlists.isNotEmpty() && MusicRepository.isInitialized()) {
+            MusicRepository.registerTransientPlaylists(page.playlists)
+        }
+    }
+
+    private fun cacheKey(artistId: String): String = "artist-page-$artistId"
+
+    private fun encodeArtistPage(page: AppleArtistPage): String {
+        val root = JSONObject()
+        root.put("artist", encodeArtist(page.artist))
+        root.put("topSongs", JSONArray().apply { page.topSongs.forEach { put(encodeSong(it)) } })
+        page.latestRelease?.let { root.put("latestRelease", encodeAlbum(it)) }
+        root.put("albums", JSONArray().apply { page.albums.forEach { put(encodeAlbum(it)) } })
+        root.put("singles", JSONArray().apply { page.singles.forEach { put(encodeAlbum(it)) } })
+        root.put("liveAlbums", JSONArray().apply { page.liveAlbums.forEach { put(encodeAlbum(it)) } })
+        root.put("compilationAlbums", JSONArray().apply { page.compilationAlbums.forEach { put(encodeAlbum(it)) } })
+        root.put("playlists", JSONArray().apply { page.playlists.forEach { put(encodePlaylist(it)) } })
+        root.put("similarArtists", JSONArray().apply { page.similarArtists.forEach { put(encodeArtist(it)) } })
+        return root.toString()
+    }
+
+    private fun decodeArtistPage(raw: String): AppleArtistPage {
+        val root = JSONObject(raw)
+        val artist = decodeArtist(root.getJSONObject("artist"))
+        val topSongs = decodeArray(root.optJSONArray("topSongs"), ::decodeSong)
+        val latest = root.optJSONObject("latestRelease")?.let(::decodeAlbum)
+        val albums = decodeArray(root.optJSONArray("albums"), ::decodeAlbum)
+        val singles = decodeArray(root.optJSONArray("singles"), ::decodeAlbum)
+        val liveAlbums = decodeArray(root.optJSONArray("liveAlbums"), ::decodeAlbum)
+        val compAlbums = decodeArray(root.optJSONArray("compilationAlbums"), ::decodeAlbum)
+        val playlists = decodeArray(root.optJSONArray("playlists"), ::decodePlaylist)
+        val similar = decodeArray(root.optJSONArray("similarArtists"), ::decodeArtist)
+        return AppleArtistPage(
+            artist = artist,
+            topSongs = topSongs,
+            latestRelease = latest,
+            albums = albums,
+            singles = singles,
+            liveAlbums = liveAlbums,
+            compilationAlbums = compAlbums,
+            playlists = playlists,
+            similarArtists = similar
+        )
+    }
+
+    private fun <T> decodeArray(arr: JSONArray?, parse: (JSONObject) -> T): List<T> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = ArrayList<T>(arr.length())
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { out.add(parse(it)) }
+        }
+        return out
+    }
+
+    private fun encodeArtist(a: AppleArtist): JSONObject = JSONObject()
+        .put("id", a.id)
+        .put("name", a.name)
+        .put("artworkUrl", a.artworkUrl)
+        .put("editorialDescription", a.editorialDescription)
+        .put("bornOrFormed", a.bornOrFormed)
+        .put("isGroup", a.isGroup)
+        .put("inFavorites", a.inFavorites)
+        .put("genreNames", JSONArray(a.genreNames))
+
+    private fun decodeArtist(o: JSONObject): AppleArtist = AppleArtist(
+        id = o.optString("id", ""),
+        name = o.optString("name", ""),
+        artworkUrl = o.optString("artworkUrl", ""),
+        editorialDescription = o.optString("editorialDescription", ""),
+        bornOrFormed = o.optString("bornOrFormed", ""),
+        isGroup = o.optBoolean("isGroup", false),
+        genreNames = o.optJSONArray("genreNames")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }
+        }.orEmpty(),
+        inFavorites = o.optBoolean("inFavorites", false)
+    )
+
+    private fun encodeSong(s: AppleSong): JSONObject = JSONObject()
+        .put("id", s.id)
+        .put("name", s.name)
+        .put("artistName", s.artistName)
+        .put("albumName", s.albumName)
+        .put("isrc", s.isrc)
+        .put("albumId", s.albumId)
+        .put("artistId", s.artistId)
+        .put("durationMs", s.durationMs)
+        .put("trackNumber", s.trackNumber)
+        .put("discNumber", s.discNumber)
+        .put("year", s.year)
+        .put("artworkUrl", s.artworkUrl)
+        .put("isLibrary", s.isLibrary)
+        .put("genre", s.genre)
+        .put("catalogId", s.catalogId)
+
+    private fun decodeSong(o: JSONObject): AppleSong = AppleSong(
+        id = o.optString("id", ""),
+        name = o.optString("name", ""),
+        artistName = o.optString("artistName", ""),
+        albumName = o.optString("albumName", ""),
+        isrc = o.optString("isrc", ""),
+        albumId = o.optString("albumId", ""),
+        artistId = o.optString("artistId", ""),
+        durationMs = o.optLong("durationMs", 0L),
+        trackNumber = o.optInt("trackNumber", 0),
+        discNumber = o.optInt("discNumber", 0),
+        year = o.optInt("year", 0),
+        artworkUrl = o.optString("artworkUrl", ""),
+        isLibrary = o.optBoolean("isLibrary", false),
+        genre = o.optString("genre", ""),
+        catalogId = o.optString("catalogId", "")
+    )
+
+    private fun encodeAlbum(a: AppleAlbum): JSONObject = JSONObject()
+        .put("id", a.id)
+        .put("name", a.name)
+        .put("artistName", a.artistName)
+        .put("artistId", a.artistId)
+        .put("artworkUrl", a.artworkUrl)
+        .put("trackCount", a.trackCount)
+        .put("year", a.year)
+        .put("isLibrary", a.isLibrary)
+        .put("isSingle", a.isSingle)
+        .put("releaseDate", a.releaseDate)
+        .put("catalogStorefront", a.catalogStorefront)
+        .put("catalogId", a.catalogId)
+
+    private fun decodeAlbum(o: JSONObject): AppleAlbum = AppleAlbum(
+        id = o.optString("id", ""),
+        name = o.optString("name", ""),
+        artistName = o.optString("artistName", ""),
+        artistId = o.optString("artistId", ""),
+        artworkUrl = o.optString("artworkUrl", ""),
+        trackCount = o.optInt("trackCount", 0),
+        year = o.optInt("year", 0),
+        isLibrary = o.optBoolean("isLibrary", false),
+        isSingle = o.optBoolean("isSingle", false),
+        releaseDate = o.optString("releaseDate", ""),
+        catalogStorefront = o.optString("catalogStorefront", ""),
+        catalogId = o.optString("catalogId", "")
+    )
+
+    private fun encodePlaylist(p: ApplePlaylist): JSONObject = JSONObject()
+        .put("id", p.id)
+        .put("name", p.name)
+        .put("description", p.description)
+        .put("artworkUrl", p.artworkUrl)
+        .put("trackCount", p.trackCount)
+        .put("isLibrary", p.isLibrary)
+
+    private fun decodePlaylist(o: JSONObject): ApplePlaylist = ApplePlaylist(
+        id = o.optString("id", ""),
+        name = o.optString("name", ""),
+        description = o.optString("description", ""),
+        artworkUrl = o.optString("artworkUrl", ""),
+        trackCount = o.optInt("trackCount", 0),
+        isLibrary = o.optBoolean("isLibrary", false)
+    )
+
+    private companion object {
+        const val FRESH_TTL_MS = 30 * 60 * 1000L
+    }
 }
